@@ -1,0 +1,20 @@
+# macOS
+.DS_Store
+
+# Editor files
+.vscode/
+.idea/
+
+# Logs
+*.log
+
+# Environment files
+.env
+.env.*
+
+# Node / frontend artifacts
+node_modules/
+.next/
+out/
+dist/
+build/
