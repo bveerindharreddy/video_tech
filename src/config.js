@@ -11,6 +11,10 @@ const config = {
 
   jwtSecret: process.env.JWT_SECRET || 'dev-only-jwt-secret-change-me',
   jwtTtl: process.env.JWT_TTL || '12h',
+  // Delegate (cameraman/co-host) sessions. Shorter than a publisher's: a
+  // celebration is a single day's work, and a stale operator token should
+  // not stay usable for a week.
+  eventAccessTtl: process.env.EVENT_ACCESS_TTL || '24h',
   adminToken: process.env.ADMIN_TOKEN || 'dev-only-admin-token-change-me',
 
   // Bootstrap publisher credential the mobile app uses to obtain JWTs.

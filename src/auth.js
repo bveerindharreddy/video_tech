@@ -2,7 +2,9 @@ const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const config = require('./config');
 const db = require('./db');
-const { hashApiKey } = require('./eventIds');
+const asyncHandler = require('./asyncHandler');
+const { hashApiKey, normalizeEventId } = require('./eventIds');
+const { roleHas } = require('./permissions');
 
 // Constant-time string compare so admin-token checks don't leak length/prefix
 // info through response timing.
@@ -97,6 +99,117 @@ async function optionalPublisher(req, res, next) {
   return next();
 }
 
+// Short-lived credential for a delegate (cameraman, co-host, photographer,
+// moderator). Scoped to one event and one role -- it cannot create events,
+// cannot reach another event, and dies with its TTL even if the grant row is
+// never revoked.
+function signEventAccessToken(grant) {
+  return jwt.sign(
+    { sub: String(grant.id), role: 'event_access', eventId: grant.event_id, eventRole: grant.role },
+    config.jwtSecret,
+    { expiresIn: config.eventAccessTtl }
+  );
+}
+
+// Exchanges a delegate's long-lived access token for that JWT. Returns null
+// for an unknown or revoked grant.
+async function authenticateAccessToken(accessToken) {
+  if (!accessToken) return null;
+  const { rows } = await db.query(
+    `SELECT a.*, e.terminated
+       FROM event_access a JOIN events e ON e.event_id = a.event_id
+      WHERE a.access_token_hash = $1`,
+    [hashApiKey(accessToken)]
+  );
+  const grant = rows[0];
+  if (!grant || grant.revoked || grant.terminated) return null;
+
+  await db.query('UPDATE event_access SET last_used_at = NOW() WHERE id = $1', [grant.id]);
+  return grant;
+}
+
+// Authorizes an action on req.params.eventId as either the owning host or a
+// delegate whose role carries `permission`, and hands the route a uniform
+// req.actor so it never has to care which it was.
+//
+// The host is re-read (and re-checked for bans) on every request, and a
+// delegate's grant row is re-read too, so revoking access takes effect
+// immediately rather than whenever the JWT happens to expire.
+function requireEventPermission(permission) {
+  return asyncHandler(async (req, res, next) => {
+    const token = bearerToken(req);
+    if (!token) {
+      return res.status(401).json({ error: 'Missing bearer token' });
+    }
+
+    let claims;
+    try {
+      claims = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] });
+    } catch (error) {
+      return res.status(401).json({ error: 'Invalid or expired token' });
+    }
+
+    const eventId = normalizeEventId(req.params.eventId);
+    const { rows: eventRows } = await db.query('SELECT * FROM events WHERE event_id = $1', [eventId]);
+    const event = eventRows[0];
+    if (!event) {
+      return res.status(404).json({ error: 'Event not found' });
+    }
+
+    if (claims.role === 'publisher') {
+      const { rows } = await db.query(
+        'SELECT id, name, banned, banned_reason FROM publishers WHERE id = $1',
+        [claims.sub]
+      );
+      const publisher = rows[0];
+      if (!publisher) {
+        return res.status(401).json({ error: 'Publisher no longer exists' });
+      }
+      if (publisher.banned) {
+        return res.status(403).json({ error: 'Publisher is banned', reason: publisher.banned_reason });
+      }
+      if (String(event.publisher_id) !== String(publisher.id)) {
+        return res.status(403).json({ error: 'Event belongs to another publisher' });
+      }
+
+      req.publisher = publisher;
+      req.event = event;
+      // The host holds every permission implicitly.
+      req.actor = { type: 'host', role: 'host', name: publisher.name, publisherId: publisher.id };
+      return next();
+    }
+
+    if (claims.role === 'event_access') {
+      if (normalizeEventId(claims.eventId) !== eventId) {
+        return res.status(403).json({ error: 'Token is scoped to a different event' });
+      }
+
+      const { rows } = await db.query('SELECT * FROM event_access WHERE id = $1', [claims.sub]);
+      const grant = rows[0];
+      if (!grant || grant.revoked) {
+        return res.status(403).json({ error: 'Access has been revoked' });
+      }
+      if (!roleHas(grant.role, permission)) {
+        return res.status(403).json({
+          error: `Your ${grant.role} role does not permit this action`,
+          requiredPermission: permission
+        });
+      }
+
+      req.event = event;
+      req.actor = {
+        type: 'delegate',
+        role: grant.role,
+        name: grant.label,
+        grantId: grant.id
+      };
+      return next();
+    }
+
+    return res.status(403).json({ error: 'Token is not valid for event access' });
+  });
+}
+
 function requireAdmin(req, res, next) {
   const token = bearerToken(req) || req.get('x-admin-token');
   if (!token || !safeEqual(token, config.adminToken)) {
@@ -111,5 +224,8 @@ module.exports = {
   authenticateApiKey,
   requirePublisher,
   optionalPublisher,
+  signEventAccessToken,
+  authenticateAccessToken,
+  requireEventPermission,
   requireAdmin
 };

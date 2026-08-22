@@ -37,7 +37,7 @@ test.before(async () => {
   baseUrl = `http://127.0.0.1:${server.address().port}`;
   await db.query(
     `TRUNCATE viewer_events, stream_sessions, chat_messages, chat_participants,
-              event_guests, events, admin_actions RESTART IDENTITY CASCADE`
+              event_guests, event_access, events, admin_actions RESTART IDENTITY CASCADE`
   );
   // start() just seeded (or reused) the bootstrap publisher via
   // ON CONFLICT DO NOTHING. Drop any *other* publisher row here so a
@@ -430,6 +430,160 @@ test('event chat: guest joins with the shared viewerId, posts, host moderates', 
     headers: asPublisher()
   });
   assert.equal(participants.body.count, 2);
+});
+
+test('a cameraman runs the stream on the host behalf without owning the event', async () => {
+  const badRole = await api(`/api/v1/events/${event.eventId}/access`, {
+    method: 'POST',
+    headers: asPublisher(),
+    body: JSON.stringify({ role: 'owner', label: 'Nice try' })
+  });
+  assert.equal(badRole.status, 400);
+
+  const granted = await api(`/api/v1/events/${event.eventId}/access`, {
+    method: 'POST',
+    headers: asPublisher(),
+    body: JSON.stringify({ role: 'operator', label: 'Ravi (wedding videographer)' })
+  });
+  assert.equal(granted.status, 201);
+  assert.deepEqual(granted.body.permissions, ['manage_stream']);
+  // The raw token is disclosed exactly once, at grant time.
+  assert.ok(granted.body.accessToken.startsWith('ea_'));
+
+  const exchanged = await api('/api/v1/auth/event-token', {
+    method: 'POST',
+    body: JSON.stringify({ accessToken: granted.body.accessToken })
+  });
+  assert.equal(exchanged.status, 200);
+  assert.equal(exchanged.body.role, 'operator');
+  assert.equal(exchanged.body.eventId, event.eventId);
+  const asOperator = () => ({ Authorization: `Bearer ${exchanged.body.token}` });
+
+  // The whole point: the operator can read ingest credentials and drive the
+  // broadcast, on an event they do not own.
+  const credentials = await api(`/api/v1/events/${event.eventId}/credentials`, {
+    headers: asOperator()
+  });
+  assert.equal(credentials.status, 200);
+  assert.equal(credentials.body.streamKey, event.streamKey);
+
+  // ...but an operator holds only manage_stream: the guest list and chat
+  // moderation stay closed to them.
+  const guests = await api(`/api/v1/events/${event.eventId}/guests`, { headers: asOperator() });
+  assert.equal(guests.status, 403);
+  assert.equal(guests.body.requiredPermission, 'manage_guests');
+
+  const participants = await api(`/api/v1/events/${event.eventId}/chat/participants`, {
+    headers: asOperator()
+  });
+  assert.equal(participants.status, 403);
+
+  // A delegate can never widen access -- only the owning host can.
+  const escalation = await api(`/api/v1/events/${event.eventId}/access`, {
+    method: 'POST',
+    headers: asOperator(),
+    body: JSON.stringify({ role: 'co_host', label: 'Myself, promoted' })
+  });
+  assert.equal(escalation.status, 403);
+
+  // Nor can the token reach a different event.
+  const otherEvent = await api('/api/v1/events', {
+    method: 'POST',
+    headers: asPublisher(),
+    body: JSON.stringify({ title: 'Someone else party', hostName: 'Other' })
+  });
+  const crossEvent = await api(`/api/v1/events/${otherEvent.body.eventId}/credentials`, {
+    headers: asOperator()
+  });
+  assert.equal(crossEvent.status, 403);
+
+  // Revoking bites immediately, not when the JWT expires.
+  const revoked = await api(`/api/v1/events/${event.eventId}/access/${granted.body.id}/revoke`, {
+    method: 'POST',
+    headers: asPublisher(),
+    body: JSON.stringify({ reason: 'Shoot finished' })
+  });
+  assert.equal(revoked.status, 200);
+  assert.equal(revoked.body.revoked, true);
+
+  const afterRevoke = await api(`/api/v1/events/${event.eventId}/credentials`, {
+    headers: asOperator()
+  });
+  assert.equal(afterRevoke.status, 403);
+
+  const reExchange = await api('/api/v1/auth/event-token', {
+    method: 'POST',
+    body: JSON.stringify({ accessToken: granted.body.accessToken })
+  });
+  assert.equal(reExchange.status, 401);
+});
+
+test('a co-host moderates chat and manages guests, but cannot grant access', async () => {
+  const granted = await api(`/api/v1/events/${event.eventId}/access`, {
+    method: 'POST',
+    headers: asPublisher(),
+    body: JSON.stringify({ role: 'co_host', label: 'Aunt Meera' })
+  });
+  assert.equal(granted.status, 201);
+
+  const exchanged = await api('/api/v1/auth/event-token', {
+    method: 'POST',
+    body: JSON.stringify({ accessToken: granted.body.accessToken })
+  });
+  const asCoHost = () => ({ Authorization: `Bearer ${exchanged.body.token}` });
+
+  const guests = await api(`/api/v1/events/${event.eventId}/guests`, { headers: asCoHost() });
+  assert.equal(guests.status, 200);
+
+  const invited = await api(`/api/v1/events/${event.eventId}/guests`, {
+    method: 'POST',
+    headers: asCoHost(),
+    body: JSON.stringify({ name: 'Invited by the co-host' })
+  });
+  assert.equal(invited.status, 201);
+
+  const participants = await api(`/api/v1/events/${event.eventId}/chat/participants`, {
+    headers: asCoHost()
+  });
+  assert.equal(participants.status, 200);
+
+  const escalation = await api(`/api/v1/events/${event.eventId}/access`, {
+    method: 'POST',
+    headers: asCoHost(),
+    body: JSON.stringify({ role: 'operator', label: 'A friend' })
+  });
+  assert.equal(escalation.status, 403);
+
+  const listed = await api(`/api/v1/events/${event.eventId}/access`, { headers: asPublisher() });
+  assert.equal(listed.body.count, 2, 'the revoked operator plus this co-host');
+  assert.ok(listed.body.access.every((grant) => grant.accessToken === undefined),
+    'listing never re-discloses tokens');
+});
+
+test('a photographer cannot touch the livestream', async () => {
+  const granted = await api(`/api/v1/events/${event.eventId}/access`, {
+    method: 'POST',
+    headers: asPublisher(),
+    body: JSON.stringify({ role: 'photographer', label: 'Studio Lens' })
+  });
+  const exchanged = await api('/api/v1/auth/event-token', {
+    method: 'POST',
+    body: JSON.stringify({ accessToken: granted.body.accessToken })
+  });
+  const asPhotographer = () => ({ Authorization: `Bearer ${exchanged.body.token}` });
+
+  assert.deepEqual(exchanged.body.permissions, ['contribute_media']);
+
+  const credentials = await api(`/api/v1/events/${event.eventId}/credentials`, {
+    headers: asPhotographer()
+  });
+  assert.equal(credentials.status, 403);
+
+  const end = await api(`/api/v1/events/${event.eventId}/end`, {
+    method: 'POST',
+    headers: asPhotographer()
+  });
+  assert.equal(end.status, 403);
 });
 
 test('terminating an event blocks any further ingest', async () => {

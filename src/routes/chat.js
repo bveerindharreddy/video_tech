@@ -1,7 +1,8 @@
 const express = require('express');
 const db = require('../db');
 const asyncHandler = require('../asyncHandler');
-const { requirePublisher, optionalPublisher } = require('../auth');
+const { requireEventPermission, optionalPublisher } = require('../auth');
+const { PERMISSIONS } = require('../permissions');
 const { findEvent } = require('./events');
 const { newViewerId } = require('../eventIds');
 const { cleanString, SHORT_MAX, MESSAGE_MAX } = require('../validate');
@@ -9,6 +10,11 @@ const { chatJoinLimiter, chatPostLimiter } = require('../rateLimit');
 
 // Mounted at /api/v1/events/:eventId/chat with mergeParams.
 const router = express.Router({ mergeParams: true });
+
+// Moderation is open to the host and to any delegate whose role carries
+// MANAGE_CHAT (co-host, moderator) -- a large celebration's chat is exactly
+// the thing a host wants help with.
+const manageChat = requireEventPermission(PERMISSIONS.MANAGE_CHAT);
 
 function publicParticipant(row) {
   return {
@@ -40,16 +46,6 @@ async function loadEvent(req, res) {
   const event = await findEvent(req.params.eventId);
   if (!event || event.terminated) {
     res.status(404).json({ error: 'Event not found' });
-    return null;
-  }
-  return event;
-}
-
-async function ownedEvent(req, res) {
-  const event = await loadEvent(req, res);
-  if (!event) return null;
-  if (String(event.publisher_id) !== String(req.publisher.id)) {
-    res.status(403).json({ error: 'Event belongs to another publisher' });
     return null;
   }
   return event;
@@ -157,11 +153,10 @@ router.post('/messages', chatPostLimiter, asyncHandler(async (req, res) => {
   }));
 }));
 
-// --- host/moderation routes below require the event owner's token ---
+// --- moderation routes below: host, or a delegate with MANAGE_CHAT ---
 
-router.get('/participants', requirePublisher, asyncHandler(async (req, res) => {
-  const event = await ownedEvent(req, res);
-  if (!event) return;
+router.get('/participants', manageChat, asyncHandler(async (req, res) => {
+  const { event } = req;
 
   const { rows } = await db.query(
     'SELECT * FROM chat_participants WHERE event_id = $1 ORDER BY joined_at',
@@ -170,9 +165,8 @@ router.get('/participants', requirePublisher, asyncHandler(async (req, res) => {
   return res.json({ participants: rows.map(publicParticipant), count: rows.length });
 }));
 
-router.post('/messages/:messageId/pin', requirePublisher, asyncHandler(async (req, res) => {
-  const event = await ownedEvent(req, res);
-  if (!event) return;
+router.post('/messages/:messageId/pin', manageChat, asyncHandler(async (req, res) => {
+  const { event } = req;
 
   const pinned = req.body?.pinned !== false;
   const { rows } = await db.query(
@@ -186,9 +180,8 @@ router.post('/messages/:messageId/pin', requirePublisher, asyncHandler(async (re
   return res.json({ id: rows[0].id, pinned: rows[0].pinned });
 }));
 
-router.delete('/messages/:messageId', requirePublisher, asyncHandler(async (req, res) => {
-  const event = await ownedEvent(req, res);
-  if (!event) return;
+router.delete('/messages/:messageId', manageChat, asyncHandler(async (req, res) => {
+  const { event } = req;
 
   const reasonCheck = cleanString(req.body?.reason, {
     fieldName: 'reason', max: SHORT_MAX, required: false
@@ -208,9 +201,8 @@ router.delete('/messages/:messageId', requirePublisher, asyncHandler(async (req,
   return res.json({ id: rows[0].id, deleted: true });
 }));
 
-router.post('/participants/:participantId/mute', requirePublisher, asyncHandler(async (req, res) => {
-  const event = await ownedEvent(req, res);
-  if (!event) return;
+router.post('/participants/:participantId/mute', manageChat, asyncHandler(async (req, res) => {
+  const { event } = req;
 
   const muted = req.body?.muted !== false;
   const { rows } = await db.query(
@@ -224,9 +216,8 @@ router.post('/participants/:participantId/mute', requirePublisher, asyncHandler(
   return res.json(publicParticipant(rows[0]));
 }));
 
-router.post('/participants/:participantId/remove', requirePublisher, asyncHandler(async (req, res) => {
-  const event = await ownedEvent(req, res);
-  if (!event) return;
+router.post('/participants/:participantId/remove', manageChat, asyncHandler(async (req, res) => {
+  const { event } = req;
 
   const { rows } = await db.query(
     `UPDATE chat_participants SET removed = TRUE

@@ -69,14 +69,20 @@ const rsvpLimiter = jsonLimiter({
   keyGenerator: (req) => req.params.token
 });
 
-// POST /events/:id/guests — publisher-authenticated bulk invite entry.
-// Keyed on the publisher so building a guest list doesn't compete with
-// other hosts' rate budget.
+// Identifies whoever requireEventPermission authorized -- the owning host or
+// a delegate -- so limiters on shared routes key on the actor rather than
+// assuming a publisher is present.
+const actorKey = (req) =>
+  req.actor?.type === 'delegate' ? `grant:${req.actor.grantId}` : `pub:${req.publisher?.id}`;
+
+// POST /events/:id/guests — bulk invite entry by the host or a co-host.
+// Keyed on the actor so building a guest list doesn't compete with other
+// hosts' rate budget.
 const guestManageLimiter = jsonLimiter({
   windowMs: 60 * 1000,
   limit: 120,
   message: 'Too many guest-list changes, try again in a minute.',
-  keyGenerator: (req) => String(req.publisher.id)
+  keyGenerator: actorKey
 });
 
 // POST /events/:id/chat/join — public, one guest joins chat once per visit;
@@ -95,8 +101,18 @@ const chatPostLimiter = jsonLimiter({
   message: 'Too many chat messages from this address, slow down.'
 });
 
+// POST/GET /events/:id/access — host-only grant management, keyed on the
+// publisher like the other authenticated surfaces.
+const accessManageLimiter = jsonLimiter({
+  windowMs: 60 * 1000,
+  limit: 60,
+  message: 'Too many access-grant changes, try again in a minute.',
+  keyGenerator: (req) => String(req.publisher.id)
+});
+
 module.exports = {
   authTokenLimiter,
+  accessManageLimiter,
   joinLeaveLimiter,
   searchLimiter,
   eventCreateLimiter,

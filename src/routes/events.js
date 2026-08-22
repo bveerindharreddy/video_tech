@@ -3,11 +3,17 @@ const db = require('../db');
 const redis = require('../redis');
 const config = require('../config');
 const asyncHandler = require('../asyncHandler');
-const { requirePublisher } = require('../auth');
+const { requirePublisher, requireEventPermission } = require('../auth');
+const { PERMISSIONS } = require('../permissions');
 const { newEventId, newStreamKey, newViewerId, normalizeEventId } = require('../eventIds');
 const { playbackUrls, ingestEndpoints, webrtcStreamUrl } = require('../urls');
 const { cleanString, SHORT_MAX, LONG_MAX } = require('../validate');
 const { joinLeaveLimiter, searchLimiter, eventCreateLimiter } = require('../rateLimit');
+
+// Routes an authorized cameraman/co-host can use as well as the host. The
+// middleware resolves either credential to req.event and req.actor, so these
+// handlers no longer do their own ownership check.
+const manageStream = requireEventPermission(PERMISSIONS.MANAGE_STREAM);
 
 const SDP_MAX = 20000; // real browser offers run 2-8KB; leaves generous headroom
 
@@ -176,15 +182,11 @@ router.get('/:eventId', asyncHandler(async (req, res) => {
   });
 }));
 
-// Ingest credentials never travel on the public event payload.
-router.get('/:eventId/credentials', requirePublisher, asyncHandler(async (req, res) => {
-  const event = await findEvent(req.params.eventId);
-  if (!event) {
-    return res.status(404).json({ error: 'Event not found' });
-  }
-  if (String(event.publisher_id) !== String(req.publisher.id)) {
-    return res.status(403).json({ error: 'Event belongs to another publisher' });
-  }
+// Ingest credentials never travel on the public event payload. An authorized
+// cameraman needs these to point their encoder at the event, so this is
+// permission-gated rather than owner-only.
+router.get('/:eventId/credentials', manageStream, asyncHandler(async (req, res) => {
+  const { event } = req;
 
   return res.json({
     ...publicEvent(event),
@@ -194,15 +196,10 @@ router.get('/:eventId/credentials', requirePublisher, asyncHandler(async (req, r
 }));
 
 // The "Start Event" button. Arms the event for ingest; the media server's
-// on_publish hook is what actually flips it to live.
-router.post('/:eventId/start', requirePublisher, asyncHandler(async (req, res) => {
-  const event = await findEvent(req.params.eventId);
-  if (!event) {
-    return res.status(404).json({ error: 'Event not found' });
-  }
-  if (String(event.publisher_id) !== String(req.publisher.id)) {
-    return res.status(403).json({ error: 'Event belongs to another publisher' });
-  }
+// on_publish hook is what actually flips it to live. The host or an
+// authorized operator can start the event.
+router.post('/:eventId/start', manageStream, asyncHandler(async (req, res) => {
+  const { event } = req;
   if (event.terminated) {
     return res.status(409).json({ error: 'Event was terminated by an operator' });
   }
@@ -231,14 +228,8 @@ router.post('/:eventId/start', requirePublisher, asyncHandler(async (req, res) =
 // API and hand back its answer. This keeps SRS's raw HTTP API (which can kick
 // any client with zero auth of its own) off the public internet — the browser
 // never talks to SRS directly, only to this already-authenticated proxy.
-router.post('/:eventId/webrtc/offer', requirePublisher, asyncHandler(async (req, res) => {
-  const event = await findEvent(req.params.eventId);
-  if (!event) {
-    return res.status(404).json({ error: 'Event not found' });
-  }
-  if (String(event.publisher_id) !== String(req.publisher.id)) {
-    return res.status(403).json({ error: 'Event belongs to another publisher' });
-  }
+router.post('/:eventId/webrtc/offer', manageStream, asyncHandler(async (req, res) => {
+  const { event } = req;
   if (event.terminated) {
     return res.status(409).json({ error: 'Event was terminated by an operator' });
   }
@@ -277,14 +268,8 @@ router.post('/:eventId/webrtc/offer', requirePublisher, asyncHandler(async (req,
   return res.json({ sdp: upstream.sdp, sessionId: upstream.sessionid });
 }));
 
-router.post('/:eventId/end', requirePublisher, asyncHandler(async (req, res) => {
-  const event = await findEvent(req.params.eventId);
-  if (!event) {
-    return res.status(404).json({ error: 'Event not found' });
-  }
-  if (String(event.publisher_id) !== String(req.publisher.id)) {
-    return res.status(403).json({ error: 'Event belongs to another publisher' });
-  }
+router.post('/:eventId/end', manageStream, asyncHandler(async (req, res) => {
+  const { event } = req;
 
   const { rows } = await db.query(
     `UPDATE events SET state = 'ended', ended_at = COALESCE(ended_at, NOW())

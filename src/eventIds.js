@@ -68,6 +68,13 @@ function newInviteToken() {
   return `gt_${crypto.randomBytes(16).toString('hex')}`;
 }
 
+// Handed to a cameraman/co-host out of band; they exchange it for a
+// short-lived, event-scoped JWT at POST /auth/event-token. Only the hash is
+// stored, so this value is visible exactly once, at grant time.
+function newAccessToken() {
+  return `ea_${crypto.randomBytes(24).toString('hex')}`;
+}
+
 function normalizeEventId(input) {
   return String(input || '').trim().toUpperCase();
 }
@@ -78,5 +85,6 @@ module.exports = {
   hashApiKey,
   newViewerId,
   newInviteToken,
+  newAccessToken,
   normalizeEventId
 };

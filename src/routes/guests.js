@@ -1,17 +1,20 @@
 const express = require('express');
 const db = require('../db');
 const asyncHandler = require('../asyncHandler');
-const { requirePublisher } = require('../auth');
-const { findEvent } = require('./events');
+const { requireEventPermission } = require('../auth');
+const { PERMISSIONS } = require('../permissions');
 const { newInviteToken } = require('../eventIds');
 const { cleanString, cleanPartySize, SHORT_MAX } = require('../validate');
 const { guestManageLimiter } = require('../rateLimit');
 
 // Mounted at /api/v1/events/:eventId/guests with mergeParams so req.params.eventId
 // is available here without every route repeating it.
+//
+// Open to the host and to a delegate with MANAGE_GUESTS (co-host) -- the
+// middleware resolves either to req.event and req.actor.
 const router = express.Router({ mergeParams: true });
 
-router.use(requirePublisher, guestManageLimiter);
+router.use(requireEventPermission(PERMISSIONS.MANAGE_GUESTS), guestManageLimiter);
 
 function publicGuest(row) {
   return {
@@ -29,26 +32,10 @@ function publicGuest(row) {
   };
 }
 
-// Confirms the event exists and belongs to the caller before any guest-list
-// operation touches it. Shared by every route below.
-async function ownedEvent(req, res) {
-  const event = await findEvent(req.params.eventId);
-  if (!event) {
-    res.status(404).json({ error: 'Event not found' });
-    return null;
-  }
-  if (String(event.publisher_id) !== String(req.publisher.id)) {
-    res.status(403).json({ error: 'Event belongs to another publisher' });
-    return null;
-  }
-  return event;
-}
-
 // Adds one invitee to the guest list and mints their RSVP token. Sharing the
 // resulting link (WhatsApp/email/SMS) happens client-side for now.
 router.post('/', asyncHandler(async (req, res) => {
-  const event = await ownedEvent(req, res);
-  if (!event) return;
+  const { event } = req;
 
   const { name, contact, partySize } = req.body || {};
 
@@ -77,8 +64,7 @@ router.post('/', asyncHandler(async (req, res) => {
 // The host's roster view, with an RSVP tally for the "Invitation and RSVP
 // status" panel on the dashboard.
 router.get('/', asyncHandler(async (req, res) => {
-  const event = await ownedEvent(req, res);
-  if (!event) return;
+  const { event } = req;
 
   const { rows } = await db.query(
     'SELECT * FROM event_guests WHERE event_id = $1 ORDER BY invited_at',
@@ -107,8 +93,7 @@ router.get('/', asyncHandler(async (req, res) => {
 }));
 
 router.delete('/:guestId', asyncHandler(async (req, res) => {
-  const event = await ownedEvent(req, res);
-  if (!event) return;
+  const { event } = req;
 
   const { rows } = await db.query(
     'DELETE FROM event_guests WHERE id = $1 AND event_id = $2 RETURNING id',

@@ -39,14 +39,18 @@ Closes the biggest gap in the "Invite → Communicate" leg of the journey.
   the API supports pinning, no UI consumes it yet (no chat UI exists in
   `public/` yet at all — this phase so far is API-only).
 
-## Phase 2 — Event Roles & Multi-Source Ingest
+## Phase 2 — Event Roles & Multi-Source Ingest 🟡 In progress
 Unlocks professional events; a prerequisite for Phase 3's production tooling.
-- Roles beyond host/admin: co-host, streaming operator/cameraman,
-  photographer/media contributor — each with scoped permissions, granted by
-  the host without transferring event ownership.
-- Multiple simultaneous named camera feeds per event (Stage, Bride, Groom,
+- ✅ Roles beyond host/admin: co-host, operator/cameraman, photographer,
+  moderator — each a scoped permission set (`src/permissions.js`), granted by
+  the host per event without transferring ownership. A delegate exchanges a
+  one-time access token for an event-scoped JWT
+  (`POST /auth/event-token`); revocation is immediate because the grant row
+  is re-read on every request. `manage_access` is host-only, so a delegate
+  can never escalate.
+- ⬜ Multiple simultaneous named camera feeds per event (Stage, Bride, Groom,
   Entrance, ...), replacing today's one-stream-key-per-event model.
-- Per-source health monitoring; one feed dropping no longer risks the event.
+- ⬜ Per-source health monitoring; one feed dropping no longer risks the event.
 
 ## Phase 3 — Recording & Media Storage
 Everything AI-driven downstream depends on this existing first.

@@ -21,19 +21,33 @@ reaches `ended`.
 
 | Caller | Credential |
 | --- | --- |
-| Mobile app / publisher | `Authorization: Bearer <JWT>` from `POST /auth/token` |
+| Mobile app / publisher (host) | `Authorization: Bearer <JWT>` from `POST /auth/token` |
+| Cameraman / co-host / photographer | `Authorization: Bearer <JWT>` from `POST /auth/event-token` |
 | Guest | none — join and search are public |
-| Operator | `Authorization: Bearer <ADMIN_TOKEN>` |
+| Platform operator | `Authorization: Bearer <ADMIN_TOKEN>` |
 | Media server | none, but `/hooks/srs/*` must be firewalled to the media server |
 
-Publisher rows are re-read on every request, so a ban takes effect immediately
-rather than when the JWT happens to expire.
+Publisher rows and access grants are both re-read on every request, so a ban or
+a revoked grant takes effect immediately rather than when the JWT happens to
+expire.
 
 ### `POST /auth/token`
 
 ```json
 { "apiKey": "..." }  →  { "token": "eyJ...", "publisher": { "id": 1, "name": "Vivent Mobile App" } }
 ```
+
+### `POST /auth/event-token`
+
+```json
+{ "accessToken": "ea_..." }
+  →  { "token": "eyJ...", "eventId": "EV-...", "role": "operator",
+       "label": "Ravi", "permissions": ["manage_stream"] }
+```
+
+What a delegate trades their access token for. The resulting JWT is scoped to
+one event and one role: it cannot create events, cannot reach another event,
+and expires after `EVENT_ACCESS_TTL` (default 24h).
 
 ## Events
 
@@ -58,15 +72,15 @@ matches on title and host name. With no `q`, returns upcoming and live events.
 
 Event state and current viewer count. Never includes the stream key.
 
-### `GET /events/:eventId/credentials` — publisher, owner only
+### `GET /events/:eventId/credentials` — host, or delegate with `manage_stream`
 
 Stream key and all ingest endpoints. The only route that discloses the key.
 
-### `POST /events/:eventId/start` — publisher, owner only
+### `POST /events/:eventId/start` — host, or delegate with `manage_stream`
 
 The "Start Event" button. Arms the event and returns ingest endpoints. Idempotent.
 
-### `POST /events/:eventId/end` — publisher, owner only
+### `POST /events/:eventId/end` — host, or delegate with `manage_stream`
 
 Ends the event for good.
 
@@ -86,6 +100,37 @@ count still drops when a tab closes.
 
 Fresh signed URLs for a live event. Lets a long stream outlive its CDN token.
 
+## Event roles & delegated access
+
+A host can authorize someone to act on a single event without handing over
+ownership (vision section 15). A delegate is never a publisher row: they cannot
+create events of their own, and they lose everything the moment the host
+revokes the grant.
+
+| Role | Permissions |
+| --- | --- |
+| `co_host` | `manage_stream`, `manage_chat`, `manage_guests`, `contribute_media` |
+| `operator` (cameraman) | `manage_stream` |
+| `moderator` | `manage_chat` |
+| `photographer` | `contribute_media` |
+
+`manage_access` is held by the owning host alone and appears in no delegated
+role, so a delegate can never widen access or lock the host out.
+
+| Route | Caller | Purpose |
+| --- | --- | --- |
+| `POST /events/:eventId/access` | host only | Body: `role` (one of the above), `label` (who this is). Returns the grant plus `accessToken` — **disclosed exactly once**; only its hash is stored, so a lost token is replaced by granting again. |
+| `GET /events/:eventId/access` | host only | All grants for the event with their role, permissions, revoked state, and `lastUsedAt`. Never re-discloses tokens. |
+| `POST /events/:eventId/access/:grantId/revoke` | host only | Body: `reason`. Takes effect immediately — the delegate's existing JWT stops working on the next request. |
+
+Routes that accept a delegate as well as the host:
+
+| Permission | Routes |
+| --- | --- |
+| `manage_stream` | `GET /events/:id/credentials`, `POST /events/:id/start`, `POST /events/:id/end`, `POST /events/:id/webrtc/offer` |
+| `manage_chat` | `GET /events/:id/chat/participants`, message pin/delete, participant mute/remove |
+| `manage_guests` | all of `/events/:id/guests` |
+
 ## Guest list & RSVP
 
 Named invitees, distinct from the anonymous `viewerId` used for watch
@@ -93,9 +138,9 @@ telemetry. No guest login — the invite token *is* the credential.
 
 | Route | Caller | Purpose |
 | --- | --- | --- |
-| `POST /events/:eventId/guests` | publisher, owner only | Add an invitee: `name` (required), `contact`, `partySize` (default 1). Returns the guest plus `inviteToken`. |
-| `GET /events/:eventId/guests` | publisher, owner only | Full roster plus an RSVP tally (`summary`) and attendee-count tally (`attendeeSummary`), each keyed `pending`/`yes`/`no`/`maybe`. |
-| `DELETE /events/:eventId/guests/:guestId` | publisher, owner only | Removes a guest from the list. |
+| `POST /events/:eventId/guests` | `manage_guests` | Add an invitee: `name` (required), `contact`, `partySize` (default 1). Returns the guest plus `inviteToken`. |
+| `GET /events/:eventId/guests` | `manage_guests` | Full roster plus an RSVP tally (`summary`) and attendee-count tally (`attendeeSummary`), each keyed `pending`/`yes`/`no`/`maybe`. |
+| `DELETE /events/:eventId/guests/:guestId` | `manage_guests` | Removes a guest from the list. |
 | `GET /rsvp/:token` | public | What the guest sees when they open their invite link — event details plus their current RSVP status. |
 | `POST /rsvp/:token` | public | Body: `status` (`yes`/`no`/`maybe`, required), `note`. Re-answering overwrites the previous response. |
 
@@ -114,11 +159,11 @@ recognized as the host automatically on join.
 | `POST /events/:eventId/chat/join` | public (host auto-detected via bearer token) | Body: `viewerId` (reuse an existing one or omit to mint one), `displayName` (required for guests, defaults to the host's name for the host). Re-joining with the same `viewerId` just refreshes the display name. |
 | `GET /events/:eventId/chat/messages?after=&limit=` | public | Messages oldest-first, deleted ones excluded. `after` (a message id) paginates forward for polling clients. |
 | `POST /events/:eventId/chat/messages` | public | Body: `viewerId`, `body`. Requires having joined first; rejected if muted or removed. |
-| `GET /events/:eventId/chat/participants` | publisher, owner only | Full participant list with mute/removed state. |
-| `POST /events/:eventId/chat/messages/:messageId/pin` | publisher, owner only | Body: `pinned` (default `true`). |
-| `DELETE /events/:eventId/chat/messages/:messageId` | publisher, owner only | Soft-deletes a message; body: `reason`. |
-| `POST /events/:eventId/chat/participants/:participantId/mute` | publisher, owner only | Body: `muted` (default `true`). Blocks further posting without removing chat history. |
-| `POST /events/:eventId/chat/participants/:participantId/remove` | publisher, owner only | Removes a participant from the chat entirely. |
+| `GET /events/:eventId/chat/participants` | `manage_chat` | Full participant list with mute/removed state. |
+| `POST /events/:eventId/chat/messages/:messageId/pin` | `manage_chat` | Body: `pinned` (default `true`). |
+| `DELETE /events/:eventId/chat/messages/:messageId` | `manage_chat` | Soft-deletes a message; body: `reason`. |
+| `POST /events/:eventId/chat/participants/:participantId/mute` | `manage_chat` | Body: `muted` (default `true`). Blocks further posting without removing chat history. |
+| `POST /events/:eventId/chat/participants/:participantId/remove` | `manage_chat` | Removes a participant from the chat entirely. |
 
 ## Admin
 

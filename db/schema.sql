@@ -130,3 +130,25 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 );
 
 CREATE INDEX IF NOT EXISTS chat_messages_event_idx ON chat_messages (event_id, created_at);
+
+-- Delegated access to a single event: the cameraman, co-host, photographer or
+-- moderator a host authorizes to act on their behalf (vision section 15).
+-- Deliberately not a publisher row -- a delegate never owns the event, cannot
+-- create events of their own, and loses everything the moment the host
+-- revokes the grant. access_token_hash is stored rather than the token itself
+-- so a database leak does not hand out working event credentials.
+CREATE TABLE IF NOT EXISTS event_access (
+  id                BIGSERIAL PRIMARY KEY,
+  event_id          TEXT NOT NULL REFERENCES events(event_id) ON DELETE CASCADE,
+  role              TEXT NOT NULL,
+  label             TEXT NOT NULL,
+  access_token_hash TEXT NOT NULL UNIQUE,
+  revoked           BOOLEAN NOT NULL DEFAULT FALSE,
+  revoked_reason    TEXT,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_used_at      TIMESTAMPTZ,
+  CONSTRAINT event_access_role_check
+    CHECK (role IN ('co_host', 'operator', 'photographer', 'moderator'))
+);
+
+CREATE INDEX IF NOT EXISTS event_access_event_idx ON event_access (event_id);

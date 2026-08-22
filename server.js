@@ -11,6 +11,7 @@ const adminRoutes = require('./src/routes/admin');
 const guestRoutes = require('./src/routes/guests');
 const rsvpRoutes = require('./src/routes/rsvp');
 const chatRoutes = require('./src/routes/chat');
+const accessRoutes = require('./src/routes/access');
 
 const app = express();
 
@@ -22,6 +23,7 @@ app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/events', eventRoutes);
 app.use('/api/v1/events/:eventId/guests', guestRoutes);
 app.use('/api/v1/events/:eventId/chat', chatRoutes);
+app.use('/api/v1/events/:eventId/access', accessRoutes);
 app.use('/api/v1/rsvp', rsvpRoutes);
 app.use('/api/v1/admin', adminRoutes);
 // Called by the media server, not by clients. Keep it off the public API path
