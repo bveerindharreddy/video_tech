@@ -61,6 +61,13 @@ function newViewerId() {
   return `vw_${crypto.randomBytes(12).toString('hex')}`;
 }
 
+// 128 bits, unguessable by design -- this token is the guest's entire RSVP
+// credential, no login involved. Rate limiting on the RSVP routes covers the
+// rest.
+function newInviteToken() {
+  return `gt_${crypto.randomBytes(16).toString('hex')}`;
+}
+
 function normalizeEventId(input) {
   return String(input || '').trim().toUpperCase();
 }
@@ -70,5 +77,6 @@ module.exports = {
   newStreamKey,
   hashApiKey,
   newViewerId,
+  newInviteToken,
   normalizeEventId
 };

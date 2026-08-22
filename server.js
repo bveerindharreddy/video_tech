@@ -8,6 +8,9 @@ const authRoutes = require('./src/routes/auth');
 const eventRoutes = require('./src/routes/events');
 const hookRoutes = require('./src/routes/hooks');
 const adminRoutes = require('./src/routes/admin');
+const guestRoutes = require('./src/routes/guests');
+const rsvpRoutes = require('./src/routes/rsvp');
+const chatRoutes = require('./src/routes/chat');
 
 const app = express();
 
@@ -17,6 +20,9 @@ app.use(express.static('public'));
 
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/events', eventRoutes);
+app.use('/api/v1/events/:eventId/guests', guestRoutes);
+app.use('/api/v1/events/:eventId/chat', chatRoutes);
+app.use('/api/v1/rsvp', rsvpRoutes);
 app.use('/api/v1/admin', adminRoutes);
 // Called by the media server, not by clients. Keep it off the public API path
 // and firewalled to the media server's address in production.

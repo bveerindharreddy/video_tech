@@ -4,6 +4,7 @@
 
 const SHORT_MAX = 200; // title, hostName, apiKey
 const LONG_MAX = 2000; // description, reason
+const MESSAGE_MAX = 1000; // chat message body
 
 // Validates a single string field.
 //   required: true  -> missing/empty (after trim) is rejected with a 400
@@ -30,4 +31,16 @@ function cleanString(value, { fieldName, max, required = true }) {
   return { value: trimmed };
 }
 
-module.exports = { cleanString, SHORT_MAX, LONG_MAX };
+// Validates the guest party-size field: a plain positive integer, capped so
+// nobody can claim a party of a million and skew capacity planning.
+function cleanPartySize(value, { fieldName = 'partySize', max = 50, required = false } = {}) {
+  if (value === undefined || value === null) {
+    return required ? { error: `${fieldName} is required` } : { value: 1 };
+  }
+  if (!Number.isInteger(value) || value < 1 || value > max) {
+    return { error: `${fieldName} must be a whole number between 1 and ${max}` };
+  }
+  return { value };
+}
+
+module.exports = { cleanString, cleanPartySize, SHORT_MAX, LONG_MAX, MESSAGE_MAX };

@@ -59,4 +59,49 @@ const eventCreateLimiter = jsonLimiter({
   keyGenerator: (req) => String(req.publisher.id)
 });
 
-module.exports = { authTokenLimiter, joinLeaveLimiter, searchLimiter, eventCreateLimiter };
+// GET/POST /rsvp/:token — public, keyed on the token itself so one guest
+// retrying their own RSVP never throttles another guest behind the same NAT,
+// while still bounding token-guessing attempts per token.
+const rsvpLimiter = jsonLimiter({
+  windowMs: 60 * 1000,
+  limit: 20,
+  message: 'Too many RSVP requests, try again in a minute.',
+  keyGenerator: (req) => req.params.token
+});
+
+// POST /events/:id/guests — publisher-authenticated bulk invite entry.
+// Keyed on the publisher so building a guest list doesn't compete with
+// other hosts' rate budget.
+const guestManageLimiter = jsonLimiter({
+  windowMs: 60 * 1000,
+  limit: 120,
+  message: 'Too many guest-list changes, try again in a minute.',
+  keyGenerator: (req) => String(req.publisher.id)
+});
+
+// POST /events/:id/chat/join — public, one guest joins chat once per visit;
+// generous but bounded like joinLeaveLimiter.
+const chatJoinLimiter = jsonLimiter({
+  windowMs: 60 * 1000,
+  limit: 60,
+  message: 'Too many requests from this address, try again in a minute.'
+});
+
+// POST /events/:id/chat/messages — the actual spam-risk surface. Tighter
+// than joining, generous enough for real conversation.
+const chatPostLimiter = jsonLimiter({
+  windowMs: 60 * 1000,
+  limit: 30,
+  message: 'Too many chat messages from this address, slow down.'
+});
+
+module.exports = {
+  authTokenLimiter,
+  joinLeaveLimiter,
+  searchLimiter,
+  eventCreateLimiter,
+  rsvpLimiter,
+  guestManageLimiter,
+  chatJoinLimiter,
+  chatPostLimiter
+};

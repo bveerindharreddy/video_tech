@@ -35,7 +35,10 @@ const asAdmin = () => ({ Authorization: 'Bearer test-admin-token' });
 test.before(async () => {
   server = await start();
   baseUrl = `http://127.0.0.1:${server.address().port}`;
-  await db.query('TRUNCATE viewer_events, stream_sessions, events, admin_actions RESTART IDENTITY CASCADE');
+  await db.query(
+    `TRUNCATE viewer_events, stream_sessions, chat_messages, chat_participants,
+              event_guests, events, admin_actions RESTART IDENTITY CASCADE`
+  );
   // start() just seeded (or reused) the bootstrap publisher via
   // ON CONFLICT DO NOTHING. Drop any *other* publisher row here so a
   // leftover/banned publisher from a prior interrupted run can never
@@ -295,6 +298,138 @@ test('the post-event report aggregates sessions and audience', async () => {
   assert.equal(body.audience.leaves, 1);
   assert.equal(body.audience.uniqueViewers, 2);
   assert.ok(body.bandwidth.estimatedEgressGb >= 0);
+});
+
+test('guest list: host invites a guest, guest RSVPs by token, no login involved', async () => {
+  const unauthorized = await api(`/api/v1/events/${event.eventId}/guests`, {
+    method: 'POST',
+    body: JSON.stringify({ name: 'Rahul' })
+  });
+  assert.equal(unauthorized.status, 401);
+
+  const invited = await api(`/api/v1/events/${event.eventId}/guests`, {
+    method: 'POST',
+    headers: asPublisher(),
+    body: JSON.stringify({ name: 'Rahul', contact: 'rahul@example.com', partySize: 2 })
+  });
+  assert.equal(invited.status, 201);
+  assert.equal(invited.body.rsvpStatus, 'pending');
+  assert.ok(invited.body.inviteToken.startsWith('gt_'));
+  const { inviteToken } = invited.body;
+
+  // The invite link a guest opens before answering -- no auth required.
+  const preview = await api(`/api/v1/rsvp/${inviteToken}`);
+  assert.equal(preview.status, 200);
+  assert.equal(preview.body.guestName, 'Rahul');
+  assert.equal(preview.body.event.title, event.title);
+  assert.equal(preview.body.rsvpStatus, 'pending');
+
+  const badStatus = await api(`/api/v1/rsvp/${inviteToken}`, {
+    method: 'POST',
+    body: JSON.stringify({ status: 'nope' })
+  });
+  assert.equal(badStatus.status, 400);
+
+  const responded = await api(`/api/v1/rsvp/${inviteToken}`, {
+    method: 'POST',
+    body: JSON.stringify({ status: 'yes', note: 'Bringing my partner' })
+  });
+  assert.equal(responded.status, 200);
+  assert.equal(responded.body.rsvpStatus, 'yes');
+  assert.ok(responded.body.respondedAt);
+
+  const unknownToken = await api('/api/v1/rsvp/gt_doesnotexist');
+  assert.equal(unknownToken.status, 404);
+
+  const list = await api(`/api/v1/events/${event.eventId}/guests`, { headers: asPublisher() });
+  assert.equal(list.body.count, 1);
+  assert.equal(list.body.summary.yes, 1);
+  assert.equal(list.body.attendeeSummary.yes, 2);
+
+  const otherPublisherView = await api(`/api/v1/events/${event.eventId}/guests`, {
+    headers: { Authorization: 'Bearer not-a-real-token' }
+  });
+  assert.equal(otherPublisherView.status, 401);
+});
+
+test('event chat: guest joins with the shared viewerId, posts, host moderates', async () => {
+  const noName = await api(`/api/v1/events/${event.eventId}/chat/join`, {
+    method: 'POST', body: JSON.stringify({})
+  });
+  assert.equal(noName.status, 400);
+
+  const guestJoin = await api(`/api/v1/events/${event.eventId}/chat/join`, {
+    method: 'POST',
+    body: JSON.stringify({ displayName: 'Rahul' })
+  });
+  assert.equal(guestJoin.status, 201);
+  assert.equal(guestJoin.body.role, 'guest');
+  const guestViewerId = guestJoin.body.viewerId;
+
+  // A publisher token belonging to the event owner is recognized as the host
+  // automatically, no displayName required.
+  const hostJoin = await api(`/api/v1/events/${event.eventId}/chat/join`, {
+    method: 'POST',
+    headers: asPublisher(),
+    body: JSON.stringify({})
+  });
+  assert.equal(hostJoin.status, 201);
+  assert.equal(hostJoin.body.role, 'host');
+  assert.equal(hostJoin.body.displayName, event.hostName);
+
+  const posted = await api(`/api/v1/events/${event.eventId}/chat/messages`, {
+    method: 'POST',
+    body: JSON.stringify({ viewerId: guestViewerId, body: 'Congratulations!!' })
+  });
+  assert.equal(posted.status, 201);
+  assert.equal(posted.body.author.displayName, 'Rahul');
+  const messageId = posted.body.id;
+
+  const strangerPost = await api(`/api/v1/events/${event.eventId}/chat/messages`, {
+    method: 'POST',
+    body: JSON.stringify({ viewerId: 'vw_never_joined', body: 'hi' })
+  });
+  assert.equal(strangerPost.status, 403);
+
+  const messages = await api(`/api/v1/events/${event.eventId}/chat/messages`);
+  assert.equal(messages.body.count, 1);
+  assert.equal(messages.body.messages[0].id, messageId);
+
+  const pin = await api(`/api/v1/events/${event.eventId}/chat/messages/${messageId}/pin`, {
+    method: 'POST',
+    headers: asPublisher(),
+    body: JSON.stringify({ pinned: true })
+  });
+  assert.equal(pin.status, 200);
+  assert.equal(pin.body.pinned, true);
+
+  const mute = await api(`/api/v1/events/${event.eventId}/chat/participants/${guestJoin.body.id}/mute`, {
+    method: 'POST',
+    headers: asPublisher(),
+    body: JSON.stringify({ muted: true })
+  });
+  assert.equal(mute.status, 200);
+  assert.equal(mute.body.muted, true);
+
+  const blockedPost = await api(`/api/v1/events/${event.eventId}/chat/messages`, {
+    method: 'POST',
+    body: JSON.stringify({ viewerId: guestViewerId, body: 'still there?' })
+  });
+  assert.equal(blockedPost.status, 403);
+
+  const deleted = await api(`/api/v1/events/${event.eventId}/chat/messages/${messageId}`, {
+    method: 'DELETE',
+    headers: asPublisher()
+  });
+  assert.equal(deleted.status, 200);
+
+  const afterDelete = await api(`/api/v1/events/${event.eventId}/chat/messages`);
+  assert.equal(afterDelete.body.count, 0, 'deleted messages are excluded');
+
+  const participants = await api(`/api/v1/events/${event.eventId}/chat/participants`, {
+    headers: asPublisher()
+  });
+  assert.equal(participants.body.count, 2);
 });
 
 test('terminating an event blocks any further ingest', async () => {

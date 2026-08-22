@@ -72,6 +72,31 @@ async function requirePublisher(req, res, next) {
   return next();
 }
 
+// Like requirePublisher, but a missing/invalid/banned token is not an error
+// -- it just leaves req.publisher unset. Chat join needs this: a guest has
+// no token at all, while the host's own client does, and the route tells
+// them apart without forcing every guest through an auth flow.
+async function optionalPublisher(req, res, next) {
+  const token = bearerToken(req);
+  if (!token) return next();
+
+  try {
+    const claims = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] });
+    if (claims.role !== 'publisher') return next();
+
+    const { rows } = await db.query(
+      'SELECT id, name, banned, banned_reason FROM publishers WHERE id = $1',
+      [claims.sub]
+    );
+    if (rows[0] && !rows[0].banned) {
+      req.publisher = rows[0];
+    }
+  } catch (error) {
+    // Bad/expired token on a route that doesn't require one -- proceed anonymously.
+  }
+  return next();
+}
+
 function requireAdmin(req, res, next) {
   const token = bearerToken(req) || req.get('x-admin-token');
   if (!token || !safeEqual(token, config.adminToken)) {
@@ -81,4 +106,10 @@ function requireAdmin(req, res, next) {
   return next();
 }
 
-module.exports = { signPublisherToken, authenticateApiKey, requirePublisher, requireAdmin };
+module.exports = {
+  signPublisherToken,
+  authenticateApiKey,
+  requirePublisher,
+  optionalPublisher,
+  requireAdmin
+};

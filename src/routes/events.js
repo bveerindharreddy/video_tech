@@ -375,3 +375,4 @@ router.get('/:eventId/playback', asyncHandler(async (req, res) => {
 
 module.exports = router;
 module.exports.publicEvent = publicEvent;
+module.exports.findEvent = findEvent;

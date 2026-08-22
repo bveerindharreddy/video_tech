@@ -21,13 +21,23 @@ Already shipped, kept here for continuity:
   (watch time, drop-off, concurrency, bandwidth estimate), publisher ban /
   event terminate with audit trail.
 
-## Phase 1 — Guest List, RSVP & Event Chat
+## Phase 1 — Guest List, RSVP & Event Chat 🟡 In progress
 Closes the biggest gap in the "Invite → Communicate" leg of the journey.
-- Guest list + RSVP model attached to an event.
-- Invitation delivery/share links for WhatsApp, email, SMS.
-- Temporary event chatroom, created at invitation time: host/guest messaging,
-  announcements, pinned messages, moderation (remove/mute/restrict).
-- Configurable post-event chat retention window.
+- ✅ Guest list + token-based RSVP (`POST/GET /events/:id/guests`,
+  `GET/POST /rsvp/:token`) — no guest login, the invite token is the
+  credential. RSVP tally (by status and by attendee count) on the roster view.
+- ✅ Event chat (`/events/:id/chat/*`) — join, post, poll for messages;
+  host-only pin, soft-delete, mute, and remove. Chat identity reuses the same
+  `viewerId` handle a guest already gets from joining the stream, so it's one
+  identity across watching and chatting, not a second login.
+- ⬜ Invitation delivery/share links for WhatsApp, email, SMS — the API
+  returns `inviteToken`, actually sending it through those channels is still
+  manual/client-side.
+- ⬜ Configurable post-event chat retention window — chat currently stays
+  open until the event is terminated; no auto-close timer yet.
+- ⬜ Announcements as a distinct pinned-message affordance in a client UI —
+  the API supports pinning, no UI consumes it yet (no chat UI exists in
+  `public/` yet at all — this phase so far is API-only).
 
 ## Phase 2 — Event Roles & Multi-Source Ingest
 Unlocks professional events; a prerequisite for Phase 3's production tooling.
