@@ -1,0 +1,356 @@
+// End-to-end walk of the celebration lifecycle against a real Postgres and
+// Redis. Run with: npm test (see the README for the prerequisites).
+process.env.DATABASE_URL =
+  process.env.TEST_DATABASE_URL || 'postgres://localhost:5432/vivent_test';
+process.env.REDIS_URL = process.env.TEST_REDIS_URL || 'redis://localhost:6379/15';
+process.env.PORT = '0';
+process.env.NODE_ENV = 'test';
+process.env.BOOTSTRAP_PUBLISHER_API_KEY = 'test-publisher-key';
+process.env.ADMIN_TOKEN = 'test-admin-token';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { start } = require('../server');
+const db = require('../src/db');
+const redis = require('../src/redis');
+const { hashApiKey } = require('../src/eventIds');
+
+let baseUrl;
+let server;
+let publisherToken;
+let event;
+
+const api = async (path, options = {}) => {
+  const response = await fetch(`${baseUrl}${path}`, {
+    ...options,
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }
+  });
+  return { status: response.status, body: await response.json() };
+};
+
+const asPublisher = (extra = {}) => ({ Authorization: `Bearer ${publisherToken}`, ...extra });
+const asAdmin = () => ({ Authorization: 'Bearer test-admin-token' });
+
+test.before(async () => {
+  server = await start();
+  baseUrl = `http://127.0.0.1:${server.address().port}`;
+  await db.query('TRUNCATE viewer_events, stream_sessions, events, admin_actions RESTART IDENTITY CASCADE');
+  // start() just seeded (or reused) the bootstrap publisher via
+  // ON CONFLICT DO NOTHING. Drop any *other* publisher row here so a
+  // leftover/banned publisher from a prior interrupted run can never
+  // poison the "SELECT id FROM publishers LIMIT 1" lookup the ban test
+  // relies on -- this table isn't truncated above because wiping it
+  // would also delete the bootstrap publisher start() just created.
+  await db.query('DELETE FROM publishers WHERE api_key_hash <> $1', [
+    hashApiKey(process.env.BOOTSTRAP_PUBLISHER_API_KEY)
+  ]);
+  // Also clear a stale ban on the surviving bootstrap publisher itself, in
+  // case a prior run's ban test failed before it could unban.
+  await db.query(
+    `UPDATE publishers SET banned = FALSE, banned_reason = NULL
+      WHERE api_key_hash = $1 AND banned`,
+    [hashApiKey(process.env.BOOTSTRAP_PUBLISHER_API_KEY)]
+  );
+  await redis.client.flushDb();
+});
+
+test.after(async () => {
+  server.close();
+  await redis.client.quit();
+  await db.pool.end();
+});
+
+test('health reports both dependencies up', async () => {
+  const { status, body } = await api('/health');
+  assert.equal(status, 200);
+  assert.equal(body.checks.postgres, 'up');
+  assert.equal(body.checks.redis, 'up');
+});
+
+test('publisher exchanges its API key for a JWT', async () => {
+  const bad = await api('/api/v1/auth/token', {
+    method: 'POST',
+    body: JSON.stringify({ apiKey: 'wrong-key' })
+  });
+  assert.equal(bad.status, 401);
+
+  const { status, body } = await api('/api/v1/auth/token', {
+    method: 'POST',
+    body: JSON.stringify({ apiKey: 'test-publisher-key' })
+  });
+  assert.equal(status, 200);
+  assert.ok(body.token);
+  publisherToken = body.token;
+});
+
+test('creating an invitation mints a unique Event ID and ingest endpoints', async () => {
+  const unauthorized = await api('/api/v1/events', {
+    method: 'POST',
+    body: JSON.stringify({ title: 'No auth', hostName: 'Nobody' })
+  });
+  assert.equal(unauthorized.status, 401);
+
+  const { status, body } = await api('/api/v1/events', {
+    method: 'POST',
+    headers: asPublisher(),
+    body: JSON.stringify({
+      title: "Priya & Arjun's Wedding",
+      hostName: 'Priya',
+      description: 'Mandap ceremony',
+      scheduledFor: '2026-09-01T10:00:00.000Z'
+    })
+  });
+
+  assert.equal(status, 201);
+  assert.match(body.eventId, /^EV-[0-9A-HJKMNP-TV-Z]{6}-[0-9A-HJKMNP-TV-Z]{8}$/);
+  assert.equal(body.state, 'scheduled');
+  assert.ok(body.ingest.rtmp.combined.includes(body.eventId));
+  assert.ok(body.ingest.srt.streamId.includes(body.streamKey));
+  event = body;
+});
+
+test('Event IDs do not repeat across a burst of invitations', async () => {
+  const created = await Promise.all(
+    Array.from({ length: 40 }, (unused, index) =>
+      api('/api/v1/events', {
+        method: 'POST',
+        headers: asPublisher(),
+        body: JSON.stringify({ title: `Event ${index}`, hostName: 'Host' })
+      })
+    )
+  );
+
+  const ids = created.map((result) => result.body.eventId);
+  assert.equal(created.filter((result) => result.status === 201).length, 40);
+  assert.equal(new Set(ids).size, 40);
+});
+
+test('guests find the event by pasting its Event ID', async () => {
+  const { body } = await api(`/api/v1/events?q=${event.eventId}`);
+  assert.equal(body.events[0].eventId, event.eventId);
+
+  const byName = await api('/api/v1/events?q=Priya');
+  assert.ok(byName.body.events.some((item) => item.eventId === event.eventId));
+});
+
+test('stream keys stay off the public event payload', async () => {
+  const { body } = await api(`/api/v1/events/${event.eventId}`);
+  assert.equal(body.streamKey, undefined);
+  assert.equal(body.state, 'scheduled');
+});
+
+test('Start Event arms the event for ingest', async () => {
+  const { status, body } = await api(`/api/v1/events/${event.eventId}/start`, {
+    method: 'POST',
+    headers: asPublisher()
+  });
+  assert.equal(status, 200);
+  assert.equal(body.state, 'starting');
+});
+
+test('a publisher can list only their own events via /mine', async () => {
+  const { status, body } = await api('/api/v1/events/mine', { headers: asPublisher() });
+  assert.equal(status, 200);
+  assert.ok(body.events.some((item) => item.eventId === event.eventId));
+  assert.ok(body.count >= 41, 'the seeded event plus the 40-event uniqueness burst');
+
+  const noAuth = await api('/api/v1/events/mine');
+  assert.equal(noAuth.status, 401);
+});
+
+test('the WebRTC offer proxy requires auth, validates the SDP, and fails cleanly with no media server', async () => {
+  const noAuth = await api(`/api/v1/events/${event.eventId}/webrtc/offer`, {
+    method: 'POST',
+    body: JSON.stringify({ sdp: 'v=0\r\n' })
+  });
+  assert.equal(noAuth.status, 401);
+
+  const missingSdp = await api(`/api/v1/events/${event.eventId}/webrtc/offer`, {
+    method: 'POST', headers: asPublisher(), body: JSON.stringify({})
+  });
+  assert.equal(missingSdp.status, 400);
+
+  const malformedSdp = await api(`/api/v1/events/${event.eventId}/webrtc/offer`, {
+    method: 'POST', headers: asPublisher(), body: JSON.stringify({ sdp: 'not an sdp offer' })
+  });
+  assert.equal(malformedSdp.status, 400);
+
+  // No SRS container in the test environment: the proxy must report a clean
+  // 502 instead of crashing or hanging so the app can show a real error.
+  const unreachable = await api(`/api/v1/events/${event.eventId}/webrtc/offer`, {
+    method: 'POST',
+    headers: asPublisher(),
+    body: JSON.stringify({ sdp: 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n' })
+  });
+  assert.equal(unreachable.status, 502);
+});
+
+test('ingest is rejected without the right stream key', async () => {
+  const { body } = await api('/hooks/srs/on_publish', {
+    method: 'POST',
+    body: JSON.stringify({
+      action: 'on_publish', client_id: '900', ip: '10.0.0.9',
+      app: 'live', stream: event.eventId, param: '?key=not-the-key'
+    })
+  });
+  assert.equal(body.code, 1);
+
+  const unknown = await api('/hooks/srs/on_publish', {
+    method: 'POST',
+    body: JSON.stringify({ stream: 'EV-000000-00000000', param: `?key=${event.streamKey}` })
+  });
+  assert.equal(unknown.code ?? unknown.body.code, 1);
+});
+
+test('a valid RTMP publish takes the event live', async () => {
+  const { body } = await api('/hooks/srs/on_publish', {
+    method: 'POST',
+    body: JSON.stringify({
+      action: 'on_publish', client_id: '901', ip: '10.0.0.9',
+      app: 'live', stream: event.eventId, param: `?key=${event.streamKey}`
+    })
+  });
+  assert.equal(body.code, 0);
+
+  const state = await api(`/api/v1/events/${event.eventId}`);
+  assert.equal(state.body.state, 'live');
+});
+
+test('an SRT publish is recorded with the right protocol', async () => {
+  const srtEvent = await api('/api/v1/events', {
+    method: 'POST',
+    headers: asPublisher(),
+    body: JSON.stringify({ title: 'ATEM Mini feed', hostName: 'Studio' })
+  });
+
+  const { body } = await api('/hooks/srs/on_publish', {
+    method: 'POST',
+    body: JSON.stringify({
+      client_id: '902', ip: '10.0.0.10', app: 'live',
+      stream: srtEvent.body.eventId,
+      param: `?m=publish&key=${srtEvent.body.streamKey}`
+    })
+  });
+  assert.equal(body.code, 0);
+
+  const { rows } = await db.query(
+    'SELECT protocol FROM stream_sessions WHERE event_id = $1',
+    [srtEvent.body.eventId]
+  );
+  assert.equal(rows[0].protocol, 'srt');
+});
+
+test('joining counts a viewer and returns playback URLs', async () => {
+  const first = await api(`/api/v1/events/${event.eventId}/join`, { method: 'POST', body: '{}' });
+  assert.equal(first.status, 200);
+  assert.ok(first.body.playback.hls.endsWith(`/live/${event.eventId}.m3u8`));
+  assert.equal(first.body.viewers, 1);
+
+  const second = await api(`/api/v1/events/${event.eventId}/join`, { method: 'POST', body: '{}' });
+  assert.equal(second.body.viewers, 2);
+
+  const left = await api(`/api/v1/events/${event.eventId}/leave`, {
+    method: 'POST',
+    body: JSON.stringify({ viewerId: second.body.viewerId })
+  });
+  assert.equal(left.body.viewers, 1);
+});
+
+test('admin overview reflects live state and concurrency', async () => {
+  const denied = await api('/api/v1/admin/overview');
+  assert.equal(denied.status, 401);
+
+  const { body } = await api('/api/v1/admin/overview', { headers: asAdmin() });
+  assert.equal(body.events.live, 2);
+  assert.equal(body.concurrentViewers, 1);
+  assert.ok(body.liveEventIds.includes(event.eventId));
+});
+
+test('an encoder dropout leaves the event resumable rather than ended', async () => {
+  await api('/hooks/srs/on_unpublish', {
+    method: 'POST',
+    body: JSON.stringify({ stream: event.eventId })
+  });
+
+  const state = await api(`/api/v1/events/${event.eventId}`);
+  assert.equal(state.body.state, 'starting');
+
+  const republish = await api('/hooks/srs/on_publish', {
+    method: 'POST',
+    body: JSON.stringify({
+      client_id: '903', app: 'live', stream: event.eventId, param: `?key=${event.streamKey}`
+    })
+  });
+  assert.equal(republish.body.code, 0);
+  assert.equal((await api(`/api/v1/events/${event.eventId}`)).body.state, 'live');
+});
+
+test('the post-event report aggregates sessions and audience', async () => {
+  const { body } = await api(`/api/v1/admin/events/${event.eventId}/report`, { headers: asAdmin() });
+
+  assert.equal(body.event.eventId, event.eventId);
+  assert.equal(body.sessions.length, 2, 'original publish plus the reconnect');
+  assert.equal(body.audience.joins, 2);
+  assert.equal(body.audience.leaves, 1);
+  assert.equal(body.audience.uniqueViewers, 2);
+  assert.ok(body.bandwidth.estimatedEgressGb >= 0);
+});
+
+test('terminating an event blocks any further ingest', async () => {
+  const { body } = await api(`/api/v1/admin/events/${event.eventId}/terminate`, {
+    method: 'POST',
+    headers: asAdmin(),
+    body: JSON.stringify({ reason: 'Test termination' })
+  });
+  assert.equal(body.terminated, true);
+
+  const republish = await api('/hooks/srs/on_publish', {
+    method: 'POST',
+    body: JSON.stringify({ stream: event.eventId, param: `?key=${event.streamKey}` })
+  });
+  assert.equal(republish.body.code, 1);
+
+  const lookup = await api(`/api/v1/events/${event.eventId}`);
+  assert.equal(lookup.status, 404);
+});
+
+test('banning a publisher ends its live events and blocks new tokens', async () => {
+  const { rows } = await db.query('SELECT id FROM publishers LIMIT 1');
+  const publisherId = rows[0].id;
+
+  const { body } = await api(`/api/v1/admin/publishers/${publisherId}/ban`, {
+    method: 'POST',
+    headers: asAdmin(),
+    body: JSON.stringify({ reason: 'Test ban' })
+  });
+  assert.equal(body.publisher.banned, true);
+  assert.equal(body.endedEvents.length, 1, 'the SRT event was still live');
+
+  const rejected = await api('/api/v1/auth/token', {
+    method: 'POST',
+    body: JSON.stringify({ apiKey: 'test-publisher-key' })
+  });
+  assert.equal(rejected.status, 403);
+
+  // An already-issued JWT must stop working the moment the ban lands.
+  const withOldToken = await api('/api/v1/events', {
+    method: 'POST',
+    headers: asPublisher(),
+    body: JSON.stringify({ title: 'Should fail', hostName: 'Banned' })
+  });
+  assert.equal(withOldToken.status, 403);
+
+  await api(`/api/v1/admin/publishers/${publisherId}/unban`, {
+    method: 'POST',
+    headers: asAdmin()
+  });
+});
+
+test('operator actions are written to the audit log', async () => {
+  const { body } = await api('/api/v1/admin/actions', { headers: asAdmin() });
+  const actions = body.actions.map((action) => action.action);
+  assert.ok(actions.includes('terminate_event'));
+  assert.ok(actions.includes('ban_publisher'));
+  assert.ok(actions.includes('unban_publisher'));
+});

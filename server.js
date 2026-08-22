@@ -1,0 +1,126 @@
+const express = require('express');
+const config = require('./src/config');
+const db = require('./src/db');
+const redis = require('./src/redis');
+const { hashApiKey } = require('./src/eventIds');
+
+const authRoutes = require('./src/routes/auth');
+const eventRoutes = require('./src/routes/events');
+const hookRoutes = require('./src/routes/hooks');
+const adminRoutes = require('./src/routes/admin');
+
+const app = express();
+
+app.set('trust proxy', true);
+app.use(express.json({ limit: '100kb' }));
+app.use(express.static('public'));
+
+app.use('/api/v1/auth', authRoutes);
+app.use('/api/v1/events', eventRoutes);
+app.use('/api/v1/admin', adminRoutes);
+// Called by the media server, not by clients. Keep it off the public API path
+// and firewalled to the media server's address in production.
+app.use('/hooks/srs', hookRoutes);
+
+app.get('/health', async (req, res) => {
+  const checks = { postgres: 'down', redis: 'down' };
+
+  try {
+    await db.query('SELECT 1');
+    checks.postgres = 'up';
+  } catch (error) {
+    checks.postgresError = error.message;
+  }
+
+  try {
+    await redis.client.ping();
+    checks.redis = 'up';
+  } catch (error) {
+    checks.redisError = error.message;
+  }
+
+  const healthy = checks.postgres === 'up' && checks.redis === 'up';
+  res.status(healthy ? 200 : 503).json({
+    status: healthy ? 'ok' : 'degraded',
+    service: 'vivent-control-plane',
+    checks,
+    timestamp: new Date().toISOString()
+  });
+});
+
+app.use((req, res) => res.status(404).json({ error: 'Not found' }));
+
+app.use((error, req, res, next) => {
+  // Oversized or malformed JSON bodies are rejected by express.json() before
+  // any route runs; surface those as clean 4xxs instead of a generic 500.
+  if (error.type === 'entity.too.large' || error.status === 413) {
+    return res.status(413).json({ error: 'Request body too large' });
+  }
+  if (error.type === 'entity.parse.failed' || error instanceof SyntaxError) {
+    return res.status(400).json({ error: 'Malformed JSON body' });
+  }
+
+  console.error('[api]', error);
+  res.status(500).json({ error: 'Internal server error' });
+});
+
+// Provisions the credential the mobile app uses on a fresh database.
+async function seedBootstrapPublisher() {
+  const { name, apiKey } = config.bootstrapPublisher;
+  const { rows } = await db.query(
+    `INSERT INTO publishers (name, api_key_hash) VALUES ($1, $2)
+     ON CONFLICT (api_key_hash) DO NOTHING
+     RETURNING id, name`,
+    [name, hashApiKey(apiKey)]
+  );
+
+  if (rows[0]) {
+    console.log(`[boot] seeded publisher "${rows[0].name}" (id ${rows[0].id})`);
+  }
+}
+
+async function start() {
+  await db.waitForConnection();
+  await db.migrate();
+  await redis.client.connect();
+  await seedBootstrapPublisher();
+
+  if (config.nodeEnv === 'production') {
+    const insecure = [
+      config.jwtSecret.startsWith('dev-only'),
+      config.adminToken.startsWith('dev-only'),
+      config.bootstrapPublisher.apiKey.startsWith('dev-only')
+    ];
+    if (insecure.some(Boolean)) {
+      throw new Error('Refusing to start in production with default dev secrets. Set JWT_SECRET, ADMIN_TOKEN and BOOTSTRAP_PUBLISHER_API_KEY.');
+    }
+  }
+
+  const server = app.listen(config.port, () => {
+    console.log(`[boot] control plane listening on http://localhost:${config.port}`);
+    console.log(`[boot] rtmp ingest rtmp://${config.ingest.rtmpHost}:${config.ingest.rtmpPort}/${config.ingest.app}`);
+    console.log(`[boot] srt ingest  srt://${config.ingest.srtHost}:${config.ingest.srtPort}`);
+  });
+
+  const shutdown = async (signal) => {
+    console.log(`[boot] ${signal} received, shutting down`);
+    server.close();
+    await redis.client.quit().catch(() => {});
+    await db.pool.end().catch(() => {});
+    process.exit(0);
+  };
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+
+  return server;
+}
+
+if (require.main === module) {
+  start().catch((error) => {
+    console.error('[boot] startup failed:', error.message);
+    process.exit(1);
+  });
+}
+
+module.exports = { app, start };

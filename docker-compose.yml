@@ -1,0 +1,82 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-vivent}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vivent}
+      POSTGRES_DB: ${POSTGRES_DB:-vivent}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-vivent}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --save "" --appendonly no
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build: .
+    environment:
+      PORT: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER:-vivent}:${POSTGRES_PASSWORD:-vivent}@postgres:5432/${POSTGRES_DB:-vivent}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-dev-only-jwt-secret-change-me}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-dev-only-admin-token-change-me}
+      BOOTSTRAP_PUBLISHER_API_KEY: ${BOOTSTRAP_PUBLISHER_API_KEY:-dev-only-publisher-api-key}
+      RTMP_HOST: ${PUBLIC_HOST:-localhost}
+      SRT_HOST: ${PUBLIC_HOST:-localhost}
+      ORIGIN_HOST: ${PUBLIC_HOST:-localhost}:8080
+      WEBRTC_HOST: ${PUBLIC_HOST:-localhost}:8000
+      CDN_HOST: ${CDN_HOST:-}
+      BUNNY_TOKEN_KEY: ${BUNNY_TOKEN_KEY:-}
+      SRS_API_URL: http://srs:1985
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  srs:
+    image: ossrs/srs:6
+    command: ./objs/srs -c /usr/local/srs/conf/srs.conf
+    environment:
+      # WebRTC ICE candidates must be a literal IP address -- the RFC 5245
+      # candidate-attribute grammar has no hostname/FQDN case, only
+      # IP4-address/IP6-address. RTMP/SRT/HLS URLs are fine with a hostname
+      # (the OS resolver handles those at connect time), so PUBLIC_HOST
+      # cannot be reused here: any spec-correct ICE stack (real browsers
+      # included) silently discards a "typ host ... <hostname>" candidate as
+      # unparseable, and the publish hangs in ICE "checking" forever. Give
+      # WebRTC its own literal-IP setting; defaults to loopback for local
+      # docker compose dev. In production, set this to the host's real
+      # public IP address (not a domain name).
+      CANDIDATE: ${WEBRTC_CANDIDATE_IP:-127.0.0.1}
+    volumes:
+      - ./infra/srs/srs.conf:/usr/local/srs/conf/srs.conf:ro
+    ports:
+      - "1935:1935"       # RTMP ingest
+      - "10080:10080/udp" # SRT ingest
+      - "8080:8080"       # HLS / FLV origin, fronted by the CDN
+      - "8000:8000/udp"   # WebRTC
+      # SRS HTTP API (1985) is intentionally not published: it has no auth and
+      # can kick any client. admin.js reaches it over the Docker network at
+      # srs:1985; keep it off the host entirely.
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  postgres-data:

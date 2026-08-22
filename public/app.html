@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Vivent</title>
+    <meta name="description" content="Create invitations, go live from your camera, and join celebrations." />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#07111f" />
+    <link rel="icon" href="/icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Vivent" />
+    <style>
+      :root { color-scheme: dark; font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif; }
+      * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+      html, body { height: 100%; }
+      body {
+        margin: 0; background: linear-gradient(160deg, #07111f 0%, #0f2035 100%); color: #f5f7fb;
+        overscroll-behavior-y: none;
+      }
+      button, input, textarea, select { font: inherit; color: inherit; }
+      input, textarea { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.16); border-radius: 10px; padding: 0.7rem 0.8rem; width: 100%; }
+      label { display: grid; gap: 0.35rem; font-size: 0.88rem; color: #cfdbe8; margin-bottom: 0.9rem; }
+      button { border: 1px solid rgba(255,255,255,0.16); border-radius: 10px; padding: 0.7rem 1rem; background: rgba(255,255,255,0.08); cursor: pointer; font-weight: 600; }
+      button.primary { background: linear-gradient(135deg, #4f8cff, #2ac6ff); border-color: transparent; color: white; }
+      button.danger { background: rgba(255,86,86,0.16); border-color: rgba(255,86,86,0.4); color: #ffb3b3; }
+      button.ghost { background: transparent; }
+      button:disabled { opacity: 0.5; cursor: not-allowed; }
+      button.block { width: 100%; }
+
+      /* --- auth gate --- */
+      #authScreen { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1.5rem; }
+      .auth-card { max-width: 380px; width: 100%; background: rgba(8,15,29,0.92); border: 1px solid rgba(255,255,255,0.11); border-radius: 16px; padding: 1.5rem; }
+      .auth-card h1 { margin: 0 0 0.3rem; font-size: 1.4rem; }
+      .auth-card p { color: #93a7bb; font-size: 0.9rem; margin: 0 0 1.2rem; }
+      .auth-error { color: #ffb3b3; font-size: 0.85rem; min-height: 1.1rem; margin-top: 0.6rem; }
+
+      /* --- app shell --- */
+      #appShell { min-height: 100vh; display: flex; flex-direction: column; padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+      header.topbar {
+        display: flex; align-items: center; gap: 0.6rem; padding: calc(0.9rem + env(safe-area-inset-top)) 1rem 0.9rem;
+        position: sticky; top: 0; background: rgba(7,17,31,0.92); backdrop-filter: blur(10px); z-index: 5;
+        border-bottom: 1px solid rgba(255,255,255,0.08);
+      }
+      header.topbar h1 { font-size: 1.1rem; margin: 0; flex: 1; }
+      header.topbar button.icon { background: transparent; border: none; font-size: 1.3rem; padding: 0.2rem 0.5rem; }
+      main { flex: 1; padding: 1rem; max-width: 640px; margin: 0 auto; width: 100%; }
+      .screen { display: none; }
+      .screen.active { display: block; }
+
+      nav.tabbar {
+        position: fixed; bottom: 0; left: 0; right: 0; display: flex; background: rgba(7,17,31,0.96);
+        backdrop-filter: blur(10px); border-top: 1px solid rgba(255,255,255,0.1);
+        padding-bottom: env(safe-area-inset-bottom); z-index: 6;
+      }
+      nav.tabbar button {
+        flex: 1; background: none; border: none; border-radius: 0; padding: 0.7rem 0.4rem 0.6rem;
+        display: flex; flex-direction: column; align-items: center; gap: 0.2rem; color: #93a7bb; font-weight: 500; font-size: 0.72rem;
+      }
+      nav.tabbar button .glyph { font-size: 1.25rem; }
+      nav.tabbar button.active { color: #6fb4ff; }
+
+      .panel { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.09); border-radius: 14px; padding: 1rem; margin-bottom: 0.9rem; }
+      .muted { color: #93a7bb; margin: 0; }
+      code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #9fd8ff; word-break: break-all; }
+
+      .event-card { display: flex; justify-content: space-between; align-items: center; gap: 0.7rem; padding: 0.9rem; border-radius: 13px; background: rgba(255,255,255,0.05); margin-bottom: 0.6rem; cursor: pointer; }
+      .event-card:active { background: rgba(255,255,255,0.09); }
+      .event-card strong { display: block; }
+      .badge { display: inline-block; padding: 0.18rem 0.55rem; border-radius: 999px; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; background: rgba(255,255,255,0.1); }
+      .badge.live { background: rgba(87,227,155,0.18); color: #57e39b; }
+      .badge.scheduled { background: rgba(120,160,255,0.18); color: #a8c3ff; }
+      .badge.starting { background: rgba(255,197,87,0.18); color: #ffcf6e; }
+      .badge.ended { background: rgba(255,255,255,0.08); color: #93a7bb; }
+      .badge.terminated { background: rgba(255,86,86,0.18); color: #ffb3b3; }
+      .empty-state { text-align: center; padding: 2.5rem 1rem; color: #93a7bb; }
+
+      /* --- detail / go live --- */
+      .id-chip { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; background: rgba(0,0,0,0.3); border-radius: 11px; padding: 0.7rem 0.9rem; margin: 0.8rem 0; }
+      .share-row { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-top: 0.8rem; }
+      .cam-wrap { position: relative; border-radius: 14px; overflow: hidden; background: #000; aspect-ratio: 9/16; max-height: 62vh; margin: 0 auto 0.9rem; }
+      video.cam { width: 100%; height: 100%; object-fit: cover; display: block; }
+      .live-pill { position: absolute; top: 0.7rem; left: 0.7rem; background: rgba(255,60,60,0.92); color: white; font-weight: 800; font-size: 0.72rem; letter-spacing: 0.05em; padding: 0.25rem 0.6rem; border-radius: 999px; display: flex; align-items: center; gap: 0.35rem; }
+      .live-pill .dot { width: 7px; height: 7px; border-radius: 50%; background: white; animation: pulse 1.4s infinite; }
+      @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }
+      .viewer-pill { position: absolute; top: 0.7rem; right: 0.7rem; background: rgba(0,0,0,0.55); color: white; font-size: 0.78rem; padding: 0.25rem 0.6rem; border-radius: 999px; }
+      .cam-controls { position: absolute; bottom: 0.7rem; right: 0.7rem; display: flex; gap: 0.5rem; }
+      .cam-controls button { padding: 0.5rem 0.6rem; background: rgba(0,0,0,0.5); border-color: rgba(255,255,255,0.2); }
+      .status-line { min-height: 1.2rem; font-size: 0.85rem; color: #ffcf6e; margin-top: 0.5rem; }
+
+      /* --- join --- */
+      .search-row { display: flex; gap: 0.6rem; margin-bottom: 0.9rem; }
+      .search-row input { flex: 1; letter-spacing: 0.03em; }
+      video#playerEl { width: 100%; border-radius: 12px; background: #000; aspect-ratio: 16/9; display: block; }
+    </style>
+  </head>
+  <body>
+    <div id="authScreen">
+      <div class="auth-card">
+        <h1>Vivent</h1>
+        <p>Sign in with your host provisioning key to create and run celebrations.</p>
+        <label>Provisioning key
+          <input id="apiKeyInput" type="password" autocomplete="off" placeholder="Provided by your platform admin" />
+        </label>
+        <button class="primary block" id="connectBtn">Connect</button>
+        <div class="auth-error" id="authError"></div>
+      </div>
+    </div>
+
+    <div id="appShell" hidden>
+      <header class="topbar">
+        <button class="icon" id="backBtn" hidden aria-label="Back">←</button>
+        <h1 id="topTitle">Events</h1>
+        <button class="icon" id="signOutBtn" aria-label="Sign out">⋯</button>
+      </header>
+
+      <main>
+        <section class="screen" id="eventsScreen">
+          <div id="eventsList"><p class="muted">Loading your events…</p></div>
+        </section>
+
+        <section class="screen" id="createScreen">
+          <div class="panel">
+            <label>Title
+              <input id="createTitle" placeholder="Priya &amp; Arjun's Wedding" maxlength="200" />
+            </label>
+            <label>Host name
+              <input id="createHost" placeholder="Priya" maxlength="200" />
+            </label>
+            <label>Description (optional)
+              <textarea id="createDescription" rows="3" maxlength="2000" placeholder="Mandap ceremony, starts 10am"></textarea>
+            </label>
+            <label>Date &amp; time (optional)
+              <input id="createSchedule" type="datetime-local" />
+            </label>
+            <button class="primary block" id="createSubmit">Create invitation</button>
+            <div class="auth-error" id="createError"></div>
+          </div>
+        </section>
+
+        <section class="screen" id="joinScreen">
+          <div class="search-row">
+            <input id="joinQuery" placeholder="EV-XXXXXX-XXXXXXXX or host name" autocapitalize="characters" />
+            <button id="joinSearchBtn">Search</button>
+          </div>
+          <div id="joinPlayerPanel" class="panel" hidden>
+            <div style="display:flex;justify-content:space-between;align-items:baseline;gap:0.6rem;flex-wrap:wrap;">
+              <div>
+                <strong id="joinTitle">—</strong>
+                <div class="muted" id="joinHost">—</div>
+              </div>
+              <span class="badge" id="joinBadge">—</span>
+            </div>
+            <div style="margin-top:0.8rem;">
+              <video id="playerEl" controls playsinline autoplay muted></video>
+            </div>
+            <div class="share-row">
+              <button id="pipBtn" class="ghost">Picture-in-Picture</button>
+              <button id="unmuteBtn" class="ghost">Unmute</button>
+              <button id="leaveJoinBtn" class="ghost">Leave</button>
+            </div>
+          </div>
+          <div id="joinResults"></div>
+        </section>
+
+        <section class="screen" id="detailScreen">
+          <div class="panel">
+            <div style="display:flex;justify-content:space-between;align-items:baseline;gap:0.6rem;">
+              <div>
+                <strong id="detailTitle" style="font-size:1.15rem;">—</strong>
+                <div class="muted" id="detailHost">—</div>
+              </div>
+              <span class="badge" id="detailBadge">—</span>
+            </div>
+            <div class="id-chip">
+              <code id="detailEventId">—</code>
+              <button id="copyIdBtn">Copy</button>
+            </div>
+            <div class="share-row">
+              <button id="shareBtn" class="primary">Share invitation</button>
+            </div>
+          </div>
+
+          <div class="panel" id="goLivePanel">
+            <div class="cam-wrap">
+              <video id="camPreview" class="cam" autoplay muted playsinline></video>
+              <div class="live-pill" id="livePill" hidden><span class="dot"></span>LIVE</div>
+              <div class="viewer-pill" id="viewerPill" hidden>0 watching</div>
+              <div class="cam-controls">
+                <button id="flipCamBtn" title="Flip camera">🔄</button>
+              </div>
+            </div>
+            <button class="primary block" id="goLiveBtn">Start Event</button>
+            <button class="danger block" id="endEventBtn" hidden>End Event</button>
+            <div class="status-line" id="liveStatus"></div>
+          </div>
+        </section>
+      </main>
+
+      <nav class="tabbar">
+        <button data-tab="events" class="active"><span class="glyph">🎉</span>Events</button>
+        <button data-tab="create"><span class="glyph">✚</span>Create</button>
+        <button data-tab="join"><span class="glyph">▶</span>Join</button>
+      </nav>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+    <script>
+      const el = (id) => document.getElementById(id);
+      const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (c) =>
+        ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+      // --- auth state -------------------------------------------------------
+      let token = localStorage.getItem('viventToken') || '';
+      let publisherName = localStorage.getItem('viventPublisherName') || '';
+
+      async function api(path, options = {}) {
+        const response = await fetch(path, {
+          ...options,
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            ...(options.headers || {})
+          }
+        });
+        if (response.status === 401 || response.status === 403) {
+          signOut();
+          throw new Error('Session expired — please sign in again.');
+        }
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+        return data;
+      }
+
+      function signOut() {
+        // Tear down anything still running before dropping back to the auth
+        // gate — otherwise a live broadcast keeps the camera/mic on and the
+        // detail/join pollers keep hitting the API in the background even
+        // though the user believes they've signed out.
+        cleanupPeer();
+        stopLivePolling();
+        leaveJoinSession();
+        token = '';
+        localStorage.removeItem('viventToken');
+        localStorage.removeItem('viventPublisherName');
+        el('authScreen').hidden = false;
+        el('appShell').hidden = true;
+      }
+
+      el('connectBtn').addEventListener('click', async () => {
+        const apiKey = el('apiKeyInput').value.trim();
+        el('authError').textContent = '';
+        if (!apiKey) { el('authError').textContent = 'Enter your provisioning key.'; return; }
+
+        try {
+          const response = await fetch('/api/v1/auth/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ apiKey })
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || 'Could not sign in.');
+
+          token = data.token;
+          publisherName = data.publisher.name;
+          localStorage.setItem('viventToken', token);
+          localStorage.setItem('viventPublisherName', publisherName);
+          enterApp();
+        } catch (error) {
+          el('authError').textContent = error.message;
+        }
+      });
+
+      el('signOutBtn').addEventListener('click', () => { if (confirm('Sign out?')) signOut(); });
+
+      // --- tab / screen navigation ------------------------------------------
+      const TAB_TITLES = { events: 'Events', create: 'New invitation', join: 'Join a celebration' };
+      let activeTab = 'events';
+      let detailEvent = null;
+
+      function showScreen(id) {
+        document.querySelectorAll('.screen').forEach((s) => s.classList.remove('active'));
+        el(id).classList.add('active');
+      }
+
+      function showTab(tab) {
+        activeTab = tab;
+        document.querySelectorAll('nav.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+        el('backBtn').hidden = true;
+        el('topTitle').textContent = TAB_TITLES[tab];
+        showScreen(`${tab}Screen`);
+        stopLivePolling();
+        if (tab === 'events') loadEvents();
+        // The join poller keeps the viewer badge/playback fresh only while
+        // the Join tab is visible; stop it on every other tab so it doesn't
+        // keep firing network requests in the background, and resume it if
+        // the host comes back while still joined to something.
+        if (tab === 'join') { if (joined) startJoinPolling(); }
+        else stopJoinPolling();
+      }
+
+      document.querySelectorAll('nav.tabbar button').forEach((btn) => {
+        btn.addEventListener('click', () => { cleanupPeer(); showTab(btn.dataset.tab); });
+      });
+
+      el('backBtn').addEventListener('click', () => { cleanupPeer(); showTab(activeTab); });
+
+      function enterApp() {
+        el('authScreen').hidden = true;
+        el('appShell').hidden = false;
+        showTab('events');
+      }
+
+      // --- Events tab ---------------------------------------------------------
+      async function loadEvents() {
+        const list = el('eventsList');
+        try {
+          const data = await api('/api/v1/events/mine');
+          if (!data.events.length) {
+            list.innerHTML = '<div class="empty-state">No invitations yet.<br />Tap Create to start one.</div>';
+            return;
+          }
+          list.innerHTML = data.events.map((event) => `
+            <div class="event-card" data-event="${escapeHtml(event.eventId)}">
+              <span>
+                <strong>${escapeHtml(event.title)}</strong>
+                <div class="muted">${escapeHtml(event.hostName)} · <code>${escapeHtml(event.eventId)}</code></div>
+              </span>
+              <span class="badge ${escapeHtml(event.terminated ? 'terminated' : event.state)}">
+                ${event.terminated ? 'terminated' : escapeHtml(event.state)}${event.state === 'live' ? ` · ${event.viewers}` : ''}
+              </span>
+            </div>`).join('');
+          list.querySelectorAll('.event-card').forEach((card) => {
+            card.addEventListener('click', () => openDetail(card.dataset.event));
+          });
+        } catch (error) {
+          list.innerHTML = `<div class="empty-state">${escapeHtml(error.message)}</div>`;
+        }
+      }
+
+      // --- Create tab -----------------------------------------------------
+      el('createSubmit').addEventListener('click', async () => {
+        const title = el('createTitle').value.trim();
+        const hostName = el('createHost').value.trim();
+        const description = el('createDescription').value.trim();
+        const scheduleInput = el('createSchedule').value;
+        el('createError').textContent = '';
+
+        if (!title || !hostName) {
+          el('createError').textContent = 'Title and host name are required.';
+          return;
+        }
+
+        try {
+          const event = await api('/api/v1/events', {
+            method: 'POST',
+            body: JSON.stringify({
+              title, hostName,
+              description: description || undefined,
+              scheduledFor: scheduleInput ? new Date(scheduleInput).toISOString() : undefined
+            })
+          });
+          el('createTitle').value = '';
+          el('createHost').value = '';
+          el('createDescription').value = '';
+          el('createSchedule').value = '';
+          detailEvent = event;
+          openDetail(event.eventId, event);
+        } catch (error) {
+          el('createError').textContent = error.message;
+        }
+      });
+
+      // --- Event detail / Go Live -----------------------------------------
+      let localStream = null;
+      let pc = null;
+      let detailPoller = null;
+
+      async function openDetail(eventId, preset) {
+        cleanupPeer();
+        el('backBtn').hidden = false;
+        el('topTitle').textContent = 'Event';
+        showScreen('detailScreen');
+
+        try {
+          detailEvent = preset || await api(`/api/v1/events/${eventId}/credentials`);
+        } catch (error) {
+          alert(error.message);
+          showTab('events');
+          return;
+        }
+        renderDetail(detailEvent);
+        startDetailPolling(eventId);
+      }
+
+      function renderDetail(event) {
+        el('detailTitle').textContent = event.title;
+        el('detailHost').textContent = `Hosted by ${event.hostName}`;
+        el('detailEventId').textContent = event.eventId;
+        const badge = el('detailBadge');
+        badge.textContent = event.terminated ? 'terminated' : event.state;
+        badge.className = `badge ${event.terminated ? 'terminated' : event.state}`;
+
+        const isLive = event.state === 'live';
+        el('livePill').hidden = !isLive;
+        el('viewerPill').hidden = !isLive;
+        if (isLive) el('viewerPill').textContent = `${event.viewers ?? 0} watching`;
+
+        const canGoLive = !event.terminated && event.state !== 'ended';
+        el('goLivePanel').style.display = canGoLive ? 'block' : 'none';
+        el('goLiveBtn').hidden = isLive || !!pc;
+        el('endEventBtn').hidden = !isLive && !pc;
+      }
+
+      async function startDetailPolling(eventId) {
+        stopLivePolling();
+        detailPoller = setInterval(async () => {
+          try {
+            const fresh = await api(`/api/v1/events/${eventId}`);
+            detailEvent = { ...detailEvent, ...fresh };
+            renderDetail(detailEvent);
+          } catch (error) { /* transient; next tick retries */ }
+        }, 4000);
+      }
+
+      function stopLivePolling() {
+        if (detailPoller) { clearInterval(detailPoller); detailPoller = null; }
+      }
+
+      el('copyIdBtn').addEventListener('click', async () => {
+        await navigator.clipboard.writeText(detailEvent.eventId).catch(() => {});
+        el('copyIdBtn').textContent = 'Copied';
+        setTimeout(() => { el('copyIdBtn').textContent = 'Copy'; }, 1500);
+      });
+
+      el('shareBtn').addEventListener('click', async () => {
+        const link = `${location.origin}/watch.html?event=${encodeURIComponent(detailEvent.eventId)}`;
+        const text = `Join "${detailEvent.title}" — Event ID ${detailEvent.eventId}\n${link}`;
+        if (navigator.share) {
+          await navigator.share({ title: detailEvent.title, text, url: link }).catch(() => {});
+        } else {
+          await navigator.clipboard.writeText(text).catch(() => {});
+          alert('Invitation copied to clipboard.');
+        }
+      });
+
+      // --- WebRTC publish (Start Event) -----------------------------------
+      let currentFacingMode = 'environment';
+
+      function waitForIceGatheringComplete(peer) {
+        if (peer.iceGatheringState === 'complete') return Promise.resolve();
+        return new Promise((resolve) => {
+          const check = () => {
+            if (peer.iceGatheringState === 'complete') {
+              peer.removeEventListener('icegatheringstatechange', check);
+              resolve();
+            }
+          };
+          peer.addEventListener('icegatheringstatechange', check);
+          setTimeout(resolve, 2500); // SRS's publish API works with host candidates alone
+        });
+      }
+
+      async function openCamera() {
+        if (localStream) return localStream;
+        localStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: currentFacingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: true
+        });
+        el('camPreview').srcObject = localStream;
+        return localStream;
+      }
+
+      el('flipCamBtn').addEventListener('click', async () => {
+        if (!localStream) return;
+        currentFacingMode = currentFacingMode === 'environment' ? 'user' : 'environment';
+        const previousStream = localStream;
+        localStream = null;
+        try {
+          await openCamera();
+          // If we're already live, the RTCPeerConnection is still sending
+          // the old (about-to-be-stopped) track — without replaceTrack the
+          // viewer's stream would silently freeze while the host's own
+          // preview looks fine.
+          if (pc) {
+            const newTrack = localStream.getVideoTracks()[0];
+            const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+            if (sender && newTrack) await sender.replaceTrack(newTrack);
+          }
+          previousStream.getTracks().forEach((track) => track.stop());
+        } catch (error) {
+          // Roll back so the preview doesn't go dark on a failed flip (e.g.
+          // the "front"/"back" camera isn't available on this device).
+          currentFacingMode = currentFacingMode === 'environment' ? 'user' : 'environment';
+          localStream = previousStream;
+          el('camPreview').srcObject = localStream;
+          setLiveStatus(error.message);
+        }
+      });
+
+      function setLiveStatus(message) { el('liveStatus').textContent = message || ''; }
+
+      el('goLiveBtn').addEventListener('click', async () => {
+        setLiveStatus('');
+        el('goLiveBtn').disabled = true;
+        try {
+          await openCamera();
+        } catch (error) {
+          setLiveStatus('Camera and microphone access is required to go live.');
+          el('goLiveBtn').disabled = false;
+          return;
+        }
+
+        setLiveStatus('Connecting…');
+        pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+        localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
+
+        pc.oniceconnectionstatechange = () => {
+          if (pc && (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'closed')) {
+            setLiveStatus('Connection lost. Tap Start Event to try again.');
+            cleanupPeer();
+            renderDetail(detailEvent);
+          }
+        };
+
+        try {
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          await waitForIceGatheringComplete(pc);
+
+          const answer = await api(`/api/v1/events/${detailEvent.eventId}/webrtc/offer`, {
+            method: 'POST',
+            body: JSON.stringify({ sdp: pc.localDescription.sdp })
+          });
+          await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
+
+          setLiveStatus('');
+          el('goLiveBtn').hidden = true;
+          el('endEventBtn').hidden = false;
+        } catch (error) {
+          setLiveStatus(error.message || 'Could not start the stream.');
+          cleanupPeer();
+          // Re-sync goLiveBtn/endEventBtn visibility from actual state — the
+          // 4s detail poller may have already hidden goLiveBtn (it treats a
+          // truthy `pc` as "connecting") while this offer/answer exchange
+          // was in flight; without this the button can stay hidden forever
+          // with no way to retry after a failed connection attempt.
+          renderDetail(detailEvent);
+          el('goLiveBtn').disabled = false;
+        }
+      });
+
+      el('endEventBtn').addEventListener('click', async () => {
+        el('endEventBtn').disabled = true;
+        try { await api(`/api/v1/events/${detailEvent.eventId}/end`, { method: 'POST' }); }
+        catch (error) { /* still tear down locally even if the request failed */ }
+        cleanupPeer();
+        el('endEventBtn').disabled = false;
+        el('goLiveBtn').disabled = false;
+        try { detailEvent = await api(`/api/v1/events/${detailEvent.eventId}/credentials`); } catch (error) { /* keep stale */ }
+        renderDetail(detailEvent);
+      });
+
+      function cleanupPeer() {
+        if (pc) { pc.close(); pc = null; }
+        if (localStream) { localStream.getTracks().forEach((track) => track.stop()); localStream = null; }
+        const preview = el('camPreview');
+        if (preview) preview.srcObject = null;
+        el('livePill').hidden = true;
+      }
+
+      window.addEventListener('pagehide', () => { cleanupPeer(); leaveJoinSession(); });
+
+      // --- Join tab (search, join, HLS playback) ---------------------------
+      let hls = null;
+      let joined = null;
+      let joinPoller = null;
+
+      async function joinSearch() {
+        const term = el('joinQuery').value.trim();
+        const response = await fetch(`/api/v1/events?q=${encodeURIComponent(term)}`);
+        const data = await response.json();
+        const list = el('joinResults');
+
+        list.innerHTML = data.events.length
+          ? data.events.map((event) => `
+            <div class="event-card" data-join="${escapeHtml(event.eventId)}">
+              <span>
+                <strong>${escapeHtml(event.title)}</strong>
+                <div class="muted">${escapeHtml(event.hostName)} · <code>${escapeHtml(event.eventId)}</code></div>
+              </span>
+              <span class="badge ${event.state === 'live' ? 'live' : 'scheduled'}">
+                ${event.state === 'live' ? `live · ${event.viewers}` : escapeHtml(event.state)}
+              </span>
+            </div>`).join('')
+          : '<div class="empty-state">No events matched.</div>';
+
+        list.querySelectorAll('.event-card').forEach((card) => {
+          card.addEventListener('click', () => joinEvent(card.dataset.join));
+        });
+      }
+
+      function attachHls(url) {
+        const player = el('playerEl');
+        if (hls) { hls.destroy(); hls = null; }
+        if (player.canPlayType('application/vnd.apple.mpegurl')) {
+          player.src = url;
+        } else if (window.Hls && window.Hls.isSupported()) {
+          hls = new window.Hls({ lowLatencyMode: true, liveSyncDurationCount: 2 });
+          hls.loadSource(url);
+          hls.attachMedia(player);
+        }
+        player.play().catch(() => {});
+      }
+
+      async function joinEvent(eventId) {
+        const response = await fetch(`/api/v1/events/${encodeURIComponent(eventId)}/join`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ viewerId: joined?.viewerId })
+        });
+        const data = await response.json();
+        if (!response.ok) { alert(data.error || 'Could not join this event.'); return; }
+
+        joined = { eventId: data.eventId, viewerId: data.viewerId };
+        el('joinPlayerPanel').hidden = false;
+        el('joinTitle').textContent = data.title;
+        el('joinHost').textContent = `Hosted by ${data.hostName}`;
+        renderJoinBadge(data);
+        if (data.playback) attachHls(data.playback.hls);
+
+        startJoinPolling();
+      }
+
+      // Mirrors watch.html's proven poller: keep the viewer badge fresh,
+      // attach playback the moment the host goes live, and stop polling
+      // (and tear down playback) once the event ends so this doesn't run
+      // forever in the background.
+      function startJoinPolling() {
+        stopJoinPolling();
+        joinPoller = setInterval(async () => {
+          if (!joined) return;
+          const fresh = await fetch(`/api/v1/events/${encodeURIComponent(joined.eventId)}`);
+          if (!fresh.ok) return;
+          const freshData = await fresh.json();
+          renderJoinBadge(freshData);
+          if (freshData.state === 'live' && !el('playerEl').src && !hls) {
+            const playback = await fetch(`/api/v1/events/${encodeURIComponent(joined.eventId)}/playback`);
+            if (playback.ok) attachHls((await playback.json()).playback.hls);
+          }
+          if (freshData.state === 'ended') {
+            if (hls) { hls.destroy(); hls = null; }
+            stopJoinPolling();
+          }
+        }, 5000);
+      }
+
+      function stopJoinPolling() {
+        if (joinPoller) { clearInterval(joinPoller); joinPoller = null; }
+      }
+
+      function renderJoinBadge(data) {
+        const badge = el('joinBadge');
+        const live = data.state === 'live';
+        badge.textContent = live ? `live · ${data.viewers ?? 0} watching` : data.state;
+        badge.className = `badge ${live ? 'live' : data.state}`;
+      }
+
+      // Fully leaves the join session: notifies the server (so the viewer
+      // count drops), tears down playback, and stops polling. Used by the
+      // Leave button and by pagehide so closing/backgrounding the app
+      // behaves the same as watch.html's proven leave-on-pagehide flow.
+      function leaveJoinSession() {
+        if (!joined) return;
+        navigator.sendBeacon(
+          `/api/v1/events/${encodeURIComponent(joined.eventId)}/leave`,
+          new Blob([JSON.stringify({ viewerId: joined.viewerId })], { type: 'application/json' })
+        );
+        joined = null;
+        if (hls) { hls.destroy(); hls = null; }
+        el('playerEl').removeAttribute('src');
+        el('joinPlayerPanel').hidden = true;
+        stopJoinPolling();
+      }
+
+      el('leaveJoinBtn').addEventListener('click', leaveJoinSession);
+
+      el('pipBtn').addEventListener('click', async () => {
+        try {
+          if (document.pictureInPictureElement) await document.exitPictureInPicture();
+          else await el('playerEl').requestPictureInPicture();
+        } catch (error) { /* PiP unsupported in this browser */ }
+      });
+
+      el('unmuteBtn').addEventListener('click', () => {
+        const player = el('playerEl');
+        player.muted = !player.muted;
+        el('unmuteBtn').textContent = player.muted ? 'Unmute' : 'Mute';
+      });
+
+      el('joinSearchBtn').addEventListener('click', joinSearch);
+      el('joinQuery').addEventListener('keydown', (event) => { if (event.key === 'Enter') joinSearch(); });
+
+      // --- boot -------------------------------------------------------------
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+      }
+
+      const presetEvent = new URLSearchParams(location.search).get('event');
+      if (token) {
+        enterApp();
+        if (presetEvent) { showTab('join'); el('joinQuery').value = presetEvent; joinEvent(presetEvent); joinSearch(); }
+      }
+    </script>
+  </body>
+</html>

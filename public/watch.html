@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Join a Celebration</title>
+    <style>
+      :root { color-scheme: dark; font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif; }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: linear-gradient(160deg, #07111f 0%, #14243c 100%); color: #f5f7fb; min-height: 100vh; }
+      .shell { max-width: 940px; margin: 0 auto; padding: 1.75rem 1.15rem 3rem; }
+      h1 { margin: 0 0 0.3rem; font-size: 1.6rem; }
+      .muted { color: #93a7bb; font-size: 0.92rem; margin: 0; }
+      .panel { background: rgba(8, 15, 29, 0.92); border: 1px solid rgba(255,255,255,0.11); border-radius: 14px; padding: 1.1rem; margin-top: 1.15rem; }
+      .search { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-top: 1.1rem; }
+      input, button { border-radius: 10px; border: 1px solid rgba(255,255,255,0.16); padding: 0.75rem 0.85rem; font: inherit; }
+      input { background: rgba(255,255,255,0.06); color: white; flex: 1 1 240px; letter-spacing: 0.04em; }
+      button { background: linear-gradient(135deg, #4f8cff, #2ac6ff); color: white; border-color: transparent; font-weight: 600; cursor: pointer; }
+      button.ghost { background: rgba(255,255,255,0.1); }
+      button:disabled { opacity: 0.5; cursor: not-allowed; }
+      video { width: 100%; border-radius: 12px; background: #000; aspect-ratio: 16 / 9; display: block; }
+      .player-bar { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; margin-top: 0.8rem; }
+      .badge { display: inline-block; padding: 0.2rem 0.6rem; border-radius: 999px; font-size: 0.78rem; font-weight: 600; background: rgba(255,255,255,0.1); }
+      .badge.live { background: rgba(87,227,155,0.18); color: #57e39b; }
+      .badge.waiting { background: rgba(255,197,87,0.18); color: #ffcf6e; }
+      .badge.ended { background: rgba(255,255,255,0.08); color: #93a7bb; }
+      ul { list-style: none; padding: 0; margin: 0.9rem 0 0; display: grid; gap: 0.6rem; }
+      li { padding: 0.8rem 0.9rem; border-radius: 11px; background: rgba(255,255,255,0.05); display: flex; justify-content: space-between; gap: 0.8rem; align-items: center; flex-wrap: wrap; cursor: pointer; }
+      li:hover { background: rgba(255,255,255,0.09); }
+      code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #9fd8ff; }
+      .status { margin-top: 0.8rem; color: #ffcf6e; min-height: 1.2rem; font-size: 0.92rem; }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <h1>Join a Celebration</h1>
+      <p class="muted">Paste the Event ID from your invitation, or pick an event below.</p>
+
+      <div class="search">
+        <input id="query" placeholder="EV-XXXXXX-XXXXXXXX or host name" autocapitalize="characters" />
+        <button id="searchBtn">Search</button>
+        <button id="joinBtn" class="ghost">Join Celebration</button>
+      </div>
+      <div class="status" id="status"></div>
+
+      <div class="panel" id="playerPanel" hidden>
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:0.8rem;flex-wrap:wrap;">
+          <div>
+            <strong id="eventTitle">—</strong>
+            <div class="muted" id="eventHost">—</div>
+          </div>
+          <div>
+            <span class="badge" id="stateBadge">—</span>
+            <span class="badge" id="viewerBadge">0 watching</span>
+          </div>
+        </div>
+        <div style="margin-top:0.9rem;">
+          <video id="player" controls playsinline autoplay muted></video>
+        </div>
+        <div class="player-bar">
+          <button id="pipBtn" class="ghost">Picture-in-Picture</button>
+          <button id="unmuteBtn" class="ghost">Unmute</button>
+          <button id="leaveBtn" class="ghost">Leave</button>
+          <span class="muted" id="eventIdLabel"></span>
+        </div>
+      </div>
+
+      <div class="panel">
+        <strong>Upcoming &amp; live events</strong>
+        <ul id="results"><li class="muted">Searching…</li></ul>
+      </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+    <script>
+      const el = (id) => document.getElementById(id);
+      const player = el('player');
+      let hls = null;
+      let joined = null; // { eventId, viewerId }
+      let poller = null;
+
+      const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (c) =>
+        ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+      const setStatus = (message) => { el('status').textContent = message || ''; };
+
+      async function search() {
+        const term = el('query').value.trim();
+        const response = await fetch(`/api/v1/events?q=${encodeURIComponent(term)}`);
+        const data = await response.json();
+        const list = el('results');
+
+        list.innerHTML = data.events.length
+          ? data.events.map((event) => `
+            <li data-event="${escapeHtml(event.eventId)}">
+              <span>
+                <strong>${escapeHtml(event.title)}</strong>
+                <div class="muted">${escapeHtml(event.hostName)} · <code>${escapeHtml(event.eventId)}</code></div>
+              </span>
+              <span class="badge ${event.state === 'live' ? 'live' : 'waiting'}">
+                ${event.state === 'live' ? `live · ${event.viewers} watching` : escapeHtml(event.state)}
+              </span>
+            </li>`).join('')
+          : '<li class="muted">No events matched.</li>';
+      }
+
+      // Attaches HLS through hls.js, or natively on Safari/iOS which plays
+      // .m3u8 directly and is what the mobile app's webview uses.
+      function attach(url) {
+        if (hls) { hls.destroy(); hls = null; }
+
+        if (player.canPlayType('application/vnd.apple.mpegurl')) {
+          player.src = url;
+        } else if (window.Hls && window.Hls.isSupported()) {
+          hls = new window.Hls({ lowLatencyMode: true, liveSyncDurationCount: 2 });
+          hls.loadSource(url);
+          hls.attachMedia(player);
+        } else {
+          setStatus('This browser cannot play HLS.');
+          return;
+        }
+        player.play().catch(() => setStatus('Tap play to start the stream.'));
+      }
+
+      async function join(eventId) {
+        const id = (eventId || el('query').value).trim().toUpperCase();
+        if (!id) { setStatus('Enter an Event ID first.'); return; }
+
+        const response = await fetch(`/api/v1/events/${encodeURIComponent(id)}/join`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ viewerId: joined?.viewerId })
+        });
+        const data = await response.json();
+
+        if (!response.ok) { setStatus(data.error || 'Could not join this event.'); return; }
+
+        joined = { eventId: data.eventId, viewerId: data.viewerId };
+        el('playerPanel').hidden = false;
+        el('eventTitle').textContent = data.title;
+        el('eventHost').textContent = `Hosted by ${data.hostName}`;
+        el('eventIdLabel').innerHTML = `<code>${escapeHtml(data.eventId)}</code>`;
+        render(data);
+
+        if (data.playback) {
+          attach(data.playback.hls);
+          setStatus('');
+        } else {
+          setStatus('The host has not gone live yet — this page will start playing automatically.');
+        }
+
+        startPolling();
+      }
+
+      function render(data) {
+        const badge = el('stateBadge');
+        const live = data.state === 'live';
+        badge.textContent = live ? 'live' : data.state;
+        badge.className = `badge ${live ? 'live' : data.state === 'ended' ? 'ended' : 'waiting'}`;
+        el('viewerBadge').textContent = `${data.viewers ?? 0} watching`;
+      }
+
+      // Guests routinely open the invitation before the host taps Start Event,
+      // so poll until the stream exists, then keep the viewer count fresh.
+      function startPolling() {
+        if (poller) clearInterval(poller);
+        poller = setInterval(async () => {
+          if (!joined) return;
+          const response = await fetch(`/api/v1/events/${encodeURIComponent(joined.eventId)}`);
+          if (!response.ok) return;
+          const data = await response.json();
+          render(data);
+
+          if (data.state === 'live' && !player.src && !hls) {
+            const playback = await fetch(`/api/v1/events/${encodeURIComponent(joined.eventId)}/playback`);
+            if (playback.ok) {
+              attach((await playback.json()).playback.hls);
+              setStatus('');
+            }
+          }
+          if (data.state === 'ended') {
+            setStatus('This celebration has ended.');
+            if (hls) { hls.destroy(); hls = null; }
+            clearInterval(poller);
+            poller = null;
+          }
+        }, 5000);
+      }
+
+      async function leave() {
+        if (!joined) return;
+        const payload = JSON.stringify({ viewerId: joined.viewerId });
+        // sendBeacon so the count still drops when the tab is closing.
+        navigator.sendBeacon(
+          `/api/v1/events/${encodeURIComponent(joined.eventId)}/leave`,
+          new Blob([payload], { type: 'application/json' })
+        );
+        joined = null;
+        if (hls) { hls.destroy(); hls = null; }
+        player.removeAttribute('src');
+        player.load();
+        el('playerPanel').hidden = true;
+        if (poller) { clearInterval(poller); poller = null; }
+      }
+
+      el('pipBtn').addEventListener('click', async () => {
+        try {
+          if (document.pictureInPictureElement) await document.exitPictureInPicture();
+          else await player.requestPictureInPicture();
+        } catch (error) {
+          setStatus('Picture-in-Picture is unavailable in this browser.');
+        }
+      });
+
+      el('unmuteBtn').addEventListener('click', () => {
+        player.muted = !player.muted;
+        el('unmuteBtn').textContent = player.muted ? 'Unmute' : 'Mute';
+      });
+
+      el('searchBtn').addEventListener('click', search);
+      el('joinBtn').addEventListener('click', () => join());
+      el('leaveBtn').addEventListener('click', leave);
+      el('query').addEventListener('keydown', (event) => { if (event.key === 'Enter') search(); });
+      el('results').addEventListener('click', (event) => {
+        const item = event.target.closest('li[data-event]');
+        if (item) join(item.dataset.event);
+      });
+      window.addEventListener('pagehide', leave);
+
+      const preset = new URLSearchParams(location.search).get('event');
+      if (preset) { el('query').value = preset; join(preset); }
+      search();
+    </script>
+  </body>
+</html>

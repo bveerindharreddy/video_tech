@@ -1,31 +1,126 @@
 # Delivery Roadmap
 
-## Phase 1 — Foundation (Weeks 1–3)
-- Provision infrastructure.
-- Deploy media server and secure network access.
-- Configure CDN and TLS certificates.
+Sequenced against the product vision in
+`Vision Document - Vivent Streaming and Celebration Media Platform - v1.pdf`,
+and against what's actually in this repo today — see
+`docs/VISION_GAP_ANALYSIS.md` for the section-by-section audit this roadmap
+is built on. Phases are ordered by dependency (chat before AI-on-chat,
+recording before photo extraction, multi-source ingest before multi-camera
+production), not by calendar weeks — durations are rough sizing, not commitments.
 
-## Phase 2 — Core Platform (Weeks 4–7)
-- Implement backend event ID and auth services.
-- Build database schemas and API endpoints.
-- Prepare publisher integration points.
+## Phase 0 — Foundation & Single-Source Streaming ✅ Done
+Already shipped, kept here for continuity:
+- One `event_id` per invitation, connected event lifecycle (`scheduled →
+  starting → live → ended`).
+- Protocol-agnostic ingest (RTMP/SRT/WebRTC) — phone, DSLR/capture-card,
+  GoPro, ATEM Mini, YoloBox all publish through the same `on_publish` hook.
+- Reconnect-safe dropout handling, health checks, rate limiting.
+- CDN delivery with signed, refreshable playback tokens (Bunny + Origin
+  Shield), adaptive HLS.
+- Viewer join/leave tracking, admin dashboard, per-event analytics
+  (watch time, drop-off, concurrency, bandwidth estimate), publisher ban /
+  event terminate with audit trail.
 
-## Phase 3 — Client Experience (Weeks 8–10)
-- Update iOS and Android publishers.
-- Add PiP and event discovery flows.
-- Support professional encoder templates.
+## Phase 1 — Guest List, RSVP & Event Chat
+Closes the biggest gap in the "Invite → Communicate" leg of the journey.
+- Guest list + RSVP model attached to an event.
+- Invitation delivery/share links for WhatsApp, email, SMS.
+- Temporary event chatroom, created at invitation time: host/guest messaging,
+  announcements, pinned messages, moderation (remove/mute/restrict).
+- Configurable post-event chat retention window.
 
-## Phase 4 — Operations & Analytics (Weeks 11–12)
-- Build admin dashboard.
-- Implement telemetry collectors and reporting views.
+## Phase 2 — Event Roles & Multi-Source Ingest
+Unlocks professional events; a prerequisite for Phase 3's production tooling.
+- Roles beyond host/admin: co-host, streaming operator/cameraman,
+  photographer/media contributor — each with scoped permissions, granted by
+  the host without transferring event ownership.
+- Multiple simultaneous named camera feeds per event (Stage, Bride, Groom,
+  Entrance, ...), replacing today's one-stream-key-per-event model.
+- Per-source health monitoring; one feed dropping no longer risks the event.
 
-## Phase 5 — Validation & Launch (Weeks 13–14)
-- Run stress tests and performance validation.
-- Execute pilot release and migrate traffic to production.
+## Phase 3 — Recording & Media Storage
+Everything AI-driven downstream depends on this existing first.
+- Record every livestream by default (host can disable).
+- 15/30-day configurable retention; watch and raw-footage download during
+  the retention window.
+- Recording resilience across temporary streaming interruptions.
+
+## Phase 4 — Multi-Camera Live Production
+Builds the operator experience on top of Phase 2's multi-source model.
+- Operator view of all incoming feeds, manual camera selection/switching,
+  per-source status.
+- AI-assisted director: suggest the best current feed, notify the operator;
+  optional AI Auto-Director mode later, operator override always available.
+
+## Phase 5 — AI Photo & Highlight Extraction
+- Curated best-photo extraction from recordings (sharp, well-composed,
+  open-eyed, deduplicated).
+- Personalized guest photo discovery via selfie upload + recognition,
+  subject to consent controls.
+- AI-generated event highlight reel and short/vertical clips, host review
+  and approval before sharing.
+- AI event understanding (scene/segment detection, speech/applause/music)
+  as the shared substrate powering extraction, highlights, and search.
+
+## Phase 6 — Memory Curation & Post-Event Experience
+- Combine professional footage, livestream recording, AI photos, and guest
+  uploads into a categorized memory album (Couple, Family, Ceremony, Candid,
+  Dance, Guests, Behind the Scenes).
+- Unified post-event space: replay, highlights, photos, wishes/messages,
+  relevant chat history, download/sharing controls.
+- Social sharing flows (photos, clips, highlights) with Vivent watermarking
+  and privacy-setting enforcement per shared asset.
+
+## Phase 7 — Notifications
+- Event lifecycle notifications (starting soon, started, interruption/
+  recovery, recording/photos/highlights available, retention expiring, host
+  announcements).
+- Delivery via push first, WhatsApp/email/SMS layered in afterward.
+
+## Phase 8 — AI-Powered Invitation Creation & Gift Discovery
+Independent of the streaming pipeline; can run in parallel with Phases 4–7
+if resourcing allows.
+- Natural-language event creation: AI drafts event details, invitation copy,
+  RSVP/reminder/sharing suggestions; host edits and confirms.
+- AI gift concierge: recommend from Vivent's catalogue by occasion,
+  recipient, relationship, and budget.
+
+## Phase 9 — Vivent-to-Vivent Communication
+Independent of events; can also run in parallel with earlier AI phases.
+- Contact discovery (Vivent vs. non-Vivent, invite flow for the latter).
+- 1:1 private chat, audio/video calling, call history, standard call
+  controls, incoming calls outside any event.
+- Privacy controls (block/report) and a seamless hand-off into gifting from
+  a direct conversation.
+
+## Phase 10 — AI Safety Moderation
+Deferred until there's a live video AI pipeline to build on (Phase 4/5), but
+tracked as a hard requirement before any broad rollout involving minors.
+- Continuous nudity/explicit-content analysis on host and guest video.
+- Automatic protective action (block video, restrict participant, escalate
+  to host/moderator) with alerting and escalation on repeat violations.
+- Consent-gated face/image recognition for everything built in Phase 5+6.
+
+## Phase 11 — Scale & Professional Hardening
+- Backup/redundant ingest for professional events.
+- Load-validated concurrency targets beyond today's synthetic script
+  (`docs/LOAD_TESTING.md`).
+- Deeper professional-event analytics (chat activity, photo/highlight
+  engagement, gift activity, geographic distribution).
+- Confirm the event-type-agnostic data model holds for the full list in
+  vision section 26 (weddings through hybrid/corporate events) under real
+  production load.
 
 ## Milestones
-- Milestone 1: Infrastructure ready
-- Milestone 2: Backend services live
-- Milestone 3: Mobile and encoder publishing functional
-- Milestone 4: Admin dashboard operational
-- Milestone 5: Production launch completed
+- **M0 (done):** Single-source streaming platform operational — create,
+  stream, watch, monitor.
+- **M1:** Guests can RSVP and talk to each other and the host before/during
+  the event (Phase 1).
+- **M2:** Professional events — multiple cameras, operator roles, a
+  recorded and downloadable event (Phases 2–4).
+- **M3:** The celebration has a post-event life — AI photos, highlights, a
+  memory album, notifications (Phases 5–7).
+- **M4:** Vivent works standalone as a celebration concierge and comms app,
+  not just a streaming tool (Phases 8–9).
+- **M5:** Safety, scale, and professional-grade reliability hardened for
+  broad rollout (Phases 10–11).

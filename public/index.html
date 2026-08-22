@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Vivent Operations</title>
+    <style>
+      :root { color-scheme: dark; font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif; }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: linear-gradient(160deg, #07111f 0%, #0f2035 100%); color: #f5f7fb; min-height: 100vh; }
+      .shell { max-width: 1180px; margin: 0 auto; padding: 1.75rem 1.25rem 3rem; }
+      header { display: flex; flex-wrap: wrap; gap: 1rem; justify-content: space-between; align-items: flex-end; margin-bottom: 1.5rem; }
+      h1 { margin: 0 0 0.25rem; font-size: 1.7rem; }
+      .muted { color: #93a7bb; margin: 0; font-size: 0.92rem; }
+      .panel { background: rgba(8, 15, 29, 0.92); border: 1px solid rgba(255,255,255,0.11); border-radius: 14px; padding: 1.1rem; }
+      .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.8rem; margin-bottom: 1.25rem; }
+      .stat { padding: 0.85rem 1rem; border-radius: 12px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08); }
+      .stat span { font-size: 0.82rem; color: #93a7bb; text-transform: uppercase; letter-spacing: 0.04em; }
+      .stat strong { display: block; font-size: 1.6rem; margin-top: 0.3rem; }
+      .stat.live strong { color: #57e39b; }
+      input, button, select { border-radius: 9px; border: 1px solid rgba(255,255,255,0.16); padding: 0.6rem 0.7rem; font: inherit; }
+      input, select { background: rgba(255,255,255,0.06); color: white; }
+      button { background: rgba(255,255,255,0.1); color: #eaf2ff; cursor: pointer; font-weight: 600; }
+      button:hover { background: rgba(255,255,255,0.17); }
+      button.danger { background: rgba(255, 86, 86, 0.18); border-color: rgba(255,86,86,0.4); color: #ffb3b3; }
+      button.primary { background: linear-gradient(135deg, #4f8cff, #2ac6ff); border-color: transparent; color: white; }
+      table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+      th { text-align: left; color: #93a7bb; font-weight: 600; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; padding: 0.5rem 0.6rem; border-bottom: 1px solid rgba(255,255,255,0.1); }
+      td { padding: 0.65rem 0.6rem; border-bottom: 1px solid rgba(255,255,255,0.06); vertical-align: middle; }
+      code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.88em; color: #9fd8ff; }
+      .badge { display: inline-block; padding: 0.15rem 0.55rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; background: rgba(255,255,255,0.1); }
+      .badge.live { background: rgba(87, 227, 155, 0.18); color: #57e39b; }
+      .badge.scheduled { background: rgba(120, 160, 255, 0.18); color: #a8c3ff; }
+      .badge.starting { background: rgba(255, 197, 87, 0.18); color: #ffcf6e; }
+      .badge.ended { background: rgba(255,255,255,0.08); color: #93a7bb; }
+      .badge.terminated { background: rgba(255, 86, 86, 0.18); color: #ffb3b3; }
+      .toolbar { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin-bottom: 1rem; }
+      .section-title { display: flex; justify-content: space-between; align-items: center; margin: 1.5rem 0 0.75rem; }
+      .section-title h2 { margin: 0; font-size: 1.1rem; }
+      pre { background: rgba(0,0,0,0.35); border-radius: 10px; padding: 0.9rem; overflow-x: auto; font-size: 0.82rem; max-height: 420px; }
+      dialog { background: #0d1a2b; color: #f5f7fb; border: 1px solid rgba(255,255,255,0.14); border-radius: 14px; max-width: 720px; width: 92vw; }
+      dialog::backdrop { background: rgba(0,0,0,0.6); }
+      .notice { padding: 0.7rem 0.9rem; border-radius: 10px; background: rgba(255, 197, 87, 0.14); color: #ffcf6e; margin-bottom: 1rem; }
+      .row-actions { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+      .table-wrap { overflow-x: auto; }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <header>
+        <div>
+          <h1>Vivent Operations</h1>
+          <p class="muted">Live event monitoring, ingest control, and post-event reporting.</p>
+        </div>
+        <div class="toolbar">
+          <input id="adminToken" type="password" placeholder="Admin token" autocomplete="off" />
+          <button class="primary" id="connectBtn">Connect</button>
+          <a href="/watch.html"><button>Viewer page</button></a>
+        </div>
+      </header>
+
+      <div id="notice" class="notice" hidden></div>
+
+      <div class="stats">
+        <div class="stat live"><span>Live now</span><strong id="statLive">—</strong></div>
+        <div class="stat"><span>Concurrent viewers</span><strong id="statViewers">—</strong></div>
+        <div class="stat"><span>Scheduled</span><strong id="statScheduled">—</strong></div>
+        <div class="stat"><span>Total events</span><strong id="statTotal">—</strong></div>
+        <div class="stat"><span>Publishers</span><strong id="statPublishers">—</strong></div>
+      </div>
+
+      <div class="panel">
+        <div class="toolbar" style="margin-bottom: 0.75rem;">
+          <strong style="margin-right:auto;">Events</strong>
+          <select id="stateFilter">
+            <option value="">All states</option>
+            <option value="live">Live</option>
+            <option value="starting">Starting</option>
+            <option value="scheduled">Scheduled</option>
+            <option value="ended">Ended</option>
+          </select>
+          <label class="muted" style="display:flex;align-items:center;gap:0.4rem;">
+            <input type="checkbox" id="autoRefresh" checked style="width:auto;" /> Auto-refresh 5s
+          </label>
+          <button id="refreshBtn">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Event ID</th><th>Title</th><th>Host</th><th>State</th>
+                <th>Viewers</th><th>Peak</th><th>Started</th><th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="eventRows"><tr><td colspan="8" class="muted">Connect with an admin token to load events.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="section-title"><h2>Publishers</h2></div>
+      <div class="panel table-wrap">
+        <table>
+          <thead><tr><th>ID</th><th>Name</th><th>Events</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody id="publisherRows"><tr><td colspan="5" class="muted">—</td></tr></tbody>
+        </table>
+      </div>
+
+      <div class="section-title"><h2>Operator audit log</h2></div>
+      <div class="panel table-wrap">
+        <table>
+          <thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Target</th><th>Reason</th></tr></thead>
+          <tbody id="actionRows"><tr><td colspan="5" class="muted">—</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <dialog id="reportDialog">
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:1rem 1.1rem 0;">
+        <h2 style="margin:0;font-size:1.05rem;">Event report</h2>
+        <button onclick="document.getElementById('reportDialog').close()">Close</button>
+      </div>
+      <div style="padding:1rem 1.1rem 1.2rem;"><pre id="reportBody">—</pre></div>
+    </dialog>
+
+    <script>
+      const el = (id) => document.getElementById(id);
+      const notice = el('notice');
+      let timer = null;
+
+      const token = () => el('adminToken').value.trim();
+
+      function showNotice(message) {
+        notice.textContent = message;
+        notice.hidden = !message;
+      }
+
+      async function api(path, options = {}) {
+        const response = await fetch(`/api/v1/admin${path}`, {
+          ...options,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token()}`,
+            'X-Admin-Actor': 'dashboard',
+            ...(options.headers || {})
+          }
+        });
+        if (response.status === 401) throw new Error('Admin token rejected');
+        if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `Request failed (${response.status})`);
+        return response.json();
+      }
+
+      const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (c) =>
+        ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+      const time = (value) => (value ? new Date(value).toLocaleTimeString() : '—');
+
+      async function loadOverview() {
+        const data = await api('/overview');
+        el('statLive').textContent = data.events.live;
+        el('statViewers').textContent = data.concurrentViewers;
+        el('statScheduled').textContent = data.events.scheduled;
+        el('statTotal').textContent = data.events.total;
+        el('statPublishers').textContent = data.publishers.total;
+      }
+
+      async function loadEvents() {
+        const state = el('stateFilter').value;
+        const data = await api(`/events${state ? `?state=${state}` : ''}`);
+        const rows = el('eventRows');
+
+        if (!data.events.length) {
+          rows.innerHTML = '<tr><td colspan="8" class="muted">No events yet.</td></tr>';
+          return;
+        }
+
+        rows.innerHTML = data.events.map((event) => `
+          <tr>
+            <td><code>${escapeHtml(event.eventId)}</code></td>
+            <td>${escapeHtml(event.title)}</td>
+            <td>${escapeHtml(event.hostName)}</td>
+            <td><span class="badge ${escapeHtml(event.terminated ? 'terminated' : event.state)}">${escapeHtml(event.terminated ? 'terminated' : event.state)}</span></td>
+            <td>${event.viewers}</td>
+            <td>${event.peakViewers}</td>
+            <td class="muted">${time(event.startedAt)}</td>
+            <td class="row-actions">
+              <button data-report="${escapeHtml(event.eventId)}">Report</button>
+              <a href="/watch.html?event=${encodeURIComponent(event.eventId)}" target="_blank"><button>Watch</button></a>
+              ${event.terminated ? '' : `<button class="danger" data-terminate="${escapeHtml(event.eventId)}">Terminate</button>`}
+            </td>
+          </tr>`).join('');
+      }
+
+      async function loadPublishers() {
+        const data = await api('/publishers');
+        el('publisherRows').innerHTML = data.publishers.map((publisher) => `
+          <tr>
+            <td>${publisher.id}</td>
+            <td>${escapeHtml(publisher.name)}</td>
+            <td>${publisher.event_count}</td>
+            <td><span class="badge ${publisher.banned ? 'terminated' : 'live'}">${publisher.banned ? 'banned' : 'active'}</span>
+              ${publisher.banned_reason ? `<div class="muted">${escapeHtml(publisher.banned_reason)}</div>` : ''}</td>
+            <td class="row-actions">${publisher.banned
+              ? `<button data-unban="${publisher.id}">Unban</button>`
+              : `<button class="danger" data-ban="${publisher.id}">Ban</button>`}</td>
+          </tr>`).join('');
+      }
+
+      async function loadActions() {
+        const data = await api('/actions');
+        el('actionRows').innerHTML = data.actions.length
+          ? data.actions.map((action) => `
+            <tr>
+              <td class="muted">${new Date(action.created_at).toLocaleString()}</td>
+              <td>${escapeHtml(action.actor)}</td>
+              <td>${escapeHtml(action.action)}</td>
+              <td><code>${escapeHtml(action.target)}</code></td>
+              <td class="muted">${escapeHtml(action.reason || '—')}</td>
+            </tr>`).join('')
+          : '<tr><td colspan="5" class="muted">No operator actions recorded.</td></tr>';
+      }
+
+      async function refresh() {
+        if (!token()) return;
+        try {
+          await Promise.all([loadOverview(), loadEvents(), loadPublishers(), loadActions()]);
+          showNotice('');
+        } catch (error) {
+          showNotice(error.message);
+          stopAutoRefresh();
+        }
+      }
+
+      function startAutoRefresh() {
+        stopAutoRefresh();
+        if (el('autoRefresh').checked) timer = setInterval(refresh, 5000);
+      }
+
+      function stopAutoRefresh() {
+        if (timer) clearInterval(timer);
+        timer = null;
+      }
+
+      document.addEventListener('click', async (event) => {
+        const target = event.target.closest('button');
+        if (!target) return;
+
+        try {
+          if (target.dataset.terminate) {
+            const reason = prompt(`Terminate ${target.dataset.terminate}? Reason:`, 'Policy violation');
+            if (reason === null) return;
+            await api(`/events/${target.dataset.terminate}/terminate`, {
+              method: 'POST', body: JSON.stringify({ reason })
+            });
+            await refresh();
+          } else if (target.dataset.report) {
+            const report = await api(`/events/${target.dataset.report}/report`);
+            el('reportBody').textContent = JSON.stringify(report, null, 2);
+            el('reportDialog').showModal();
+          } else if (target.dataset.ban) {
+            const reason = prompt('Ban this publisher? Reason:', 'Abuse');
+            if (reason === null) return;
+            await api(`/publishers/${target.dataset.ban}/ban`, {
+              method: 'POST', body: JSON.stringify({ reason })
+            });
+            await refresh();
+          } else if (target.dataset.unban) {
+            await api(`/publishers/${target.dataset.unban}/unban`, { method: 'POST' });
+            await refresh();
+          }
+        } catch (error) {
+          showNotice(error.message);
+        }
+      });
+
+      el('connectBtn').addEventListener('click', () => {
+        localStorage.setItem('viventAdminToken', token());
+        refresh().then(startAutoRefresh);
+      });
+      el('refreshBtn').addEventListener('click', refresh);
+      el('stateFilter').addEventListener('change', refresh);
+      el('autoRefresh').addEventListener('change', startAutoRefresh);
+
+      el('adminToken').value = localStorage.getItem('viventAdminToken') || '';
+      if (el('adminToken').value) refresh().then(startAutoRefresh);
+    </script>
+  </body>
+</html>
