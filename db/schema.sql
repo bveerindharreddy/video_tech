@@ -76,3 +76,57 @@ CREATE TABLE IF NOT EXISTS admin_actions (
   reason     TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- The host's invitee roster. Distinct from viewer_events (anonymous watch
+-- telemetry) -- this is the named guest list an invitation was actually sent
+-- to, tracked by invite_token rather than any guest login.
+CREATE TABLE IF NOT EXISTS event_guests (
+  id            BIGSERIAL PRIMARY KEY,
+  event_id      TEXT NOT NULL REFERENCES events(event_id) ON DELETE CASCADE,
+  name          TEXT NOT NULL,
+  contact       TEXT,
+  invite_token  TEXT NOT NULL UNIQUE,
+  party_size    INTEGER NOT NULL DEFAULT 1,
+  rsvp_status   TEXT NOT NULL DEFAULT 'pending',
+  rsvp_note     TEXT,
+  invited_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  responded_at  TIMESTAMPTZ,
+  CONSTRAINT event_guests_rsvp_check CHECK (rsvp_status IN ('pending', 'yes', 'no', 'maybe')),
+  CONSTRAINT event_guests_party_size_check CHECK (party_size >= 1)
+);
+
+CREATE INDEX IF NOT EXISTS event_guests_event_idx ON event_guests (event_id);
+
+-- One row per person present in an event's chat -- host or guest. Reuses the
+-- same viewer_id handle a guest already got from POST /events/:id/join, so
+-- chat identity and viewer identity are the same handle rather than a second
+-- login the guest has to manage.
+CREATE TABLE IF NOT EXISTS chat_participants (
+  id           BIGSERIAL PRIMARY KEY,
+  event_id     TEXT NOT NULL REFERENCES events(event_id) ON DELETE CASCADE,
+  viewer_id    TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  role         TEXT NOT NULL DEFAULT 'guest',
+  muted        BOOLEAN NOT NULL DEFAULT FALSE,
+  removed      BOOLEAN NOT NULL DEFAULT FALSE,
+  joined_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT chat_participants_role_check CHECK (role IN ('host', 'guest')),
+  CONSTRAINT chat_participants_unique UNIQUE (event_id, viewer_id)
+);
+
+CREATE INDEX IF NOT EXISTS chat_participants_event_idx ON chat_participants (event_id);
+
+-- The event's one continuous conversation -- open from invitation creation
+-- through the livestream and into the configured post-event window.
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id             BIGSERIAL PRIMARY KEY,
+  event_id       TEXT NOT NULL REFERENCES events(event_id) ON DELETE CASCADE,
+  participant_id BIGINT NOT NULL REFERENCES chat_participants(id) ON DELETE CASCADE,
+  body           TEXT NOT NULL,
+  pinned         BOOLEAN NOT NULL DEFAULT FALSE,
+  deleted        BOOLEAN NOT NULL DEFAULT FALSE,
+  deleted_reason TEXT,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS chat_messages_event_idx ON chat_messages (event_id, created_at);

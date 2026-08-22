@@ -86,6 +86,40 @@ count still drops when a tab closes.
 
 Fresh signed URLs for a live event. Lets a long stream outlive its CDN token.
 
+## Guest list & RSVP
+
+Named invitees, distinct from the anonymous `viewerId` used for watch
+telemetry. No guest login — the invite token *is* the credential.
+
+| Route | Caller | Purpose |
+| --- | --- | --- |
+| `POST /events/:eventId/guests` | publisher, owner only | Add an invitee: `name` (required), `contact`, `partySize` (default 1). Returns the guest plus `inviteToken`. |
+| `GET /events/:eventId/guests` | publisher, owner only | Full roster plus an RSVP tally (`summary`) and attendee-count tally (`attendeeSummary`), each keyed `pending`/`yes`/`no`/`maybe`. |
+| `DELETE /events/:eventId/guests/:guestId` | publisher, owner only | Removes a guest from the list. |
+| `GET /rsvp/:token` | public | What the guest sees when they open their invite link — event details plus their current RSVP status. |
+| `POST /rsvp/:token` | public | Body: `status` (`yes`/`no`/`maybe`, required), `note`. Re-answering overwrites the previous response. |
+
+The host builds the share link (WhatsApp/email/SMS) from `inviteToken`
+client-side; delivery integration is future work.
+
+## Event chat
+
+One conversation per event, open from invitation creation onward. A guest's
+chat identity reuses the same `viewerId` handle from `POST /events/:id/join`
+— no second login. A publisher token belonging to the event owner is
+recognized as the host automatically on join.
+
+| Route | Caller | Purpose |
+| --- | --- | --- |
+| `POST /events/:eventId/chat/join` | public (host auto-detected via bearer token) | Body: `viewerId` (reuse an existing one or omit to mint one), `displayName` (required for guests, defaults to the host's name for the host). Re-joining with the same `viewerId` just refreshes the display name. |
+| `GET /events/:eventId/chat/messages?after=&limit=` | public | Messages oldest-first, deleted ones excluded. `after` (a message id) paginates forward for polling clients. |
+| `POST /events/:eventId/chat/messages` | public | Body: `viewerId`, `body`. Requires having joined first; rejected if muted or removed. |
+| `GET /events/:eventId/chat/participants` | publisher, owner only | Full participant list with mute/removed state. |
+| `POST /events/:eventId/chat/messages/:messageId/pin` | publisher, owner only | Body: `pinned` (default `true`). |
+| `DELETE /events/:eventId/chat/messages/:messageId` | publisher, owner only | Soft-deletes a message; body: `reason`. |
+| `POST /events/:eventId/chat/participants/:participantId/mute` | publisher, owner only | Body: `muted` (default `true`). Blocks further posting without removing chat history. |
+| `POST /events/:eventId/chat/participants/:participantId/remove` | publisher, owner only | Removes a participant from the chat entirely. |
+
 ## Admin
 
 All require the admin token. `X-Admin-Actor` is recorded in the audit log.
