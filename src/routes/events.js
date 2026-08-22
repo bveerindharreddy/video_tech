@@ -5,6 +5,7 @@ const config = require('../config');
 const asyncHandler = require('../asyncHandler');
 const { requirePublisher, requireEventPermission } = require('../auth');
 const { PERMISSIONS } = require('../permissions');
+const sources = require('../sources');
 const { newEventId, newStreamKey, newViewerId, normalizeEventId } = require('../eventIds');
 const { playbackUrls, ingestEndpoints, webrtcStreamUrl } = require('../urls');
 const { cleanString, SHORT_MAX, LONG_MAX } = require('../validate');
@@ -101,6 +102,10 @@ router.post('/', requirePublisher, eventCreateLimiter, asyncHandler(async (req, 
       );
 
       const event = rows[0];
+      // The feed the Event ID itself carries. Additional cameras are added
+      // through /events/:id/sources and ingest alongside this one.
+      await sources.createPrimarySource(event.event_id, event.stream_key);
+
       return res.status(201).json({
         ...publicEvent(event),
         streamKey: event.stream_key,
@@ -187,11 +192,16 @@ router.get('/:eventId', asyncHandler(async (req, res) => {
 // permission-gated rather than owner-only.
 router.get('/:eventId/credentials', manageStream, asyncHandler(async (req, res) => {
   const { event } = req;
+  const rows = await sources.listForEvent(event.event_id);
 
   return res.json({
     ...publicEvent(event),
+    // Primary-feed fields, unchanged since before multi-camera ingest so
+    // existing encoder setups and clients keep working untouched.
     streamKey: event.stream_key,
-    ingest: ingestEndpoints(event.event_id, event.stream_key)
+    ingest: ingestEndpoints(event.event_id, event.stream_key),
+    // Every camera on the event, each with its own endpoints.
+    sources: await sources.withLiveness(event.event_id, rows, { includeKey: true })
   });
 }));
 

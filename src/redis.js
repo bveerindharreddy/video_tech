@@ -11,6 +11,8 @@ const liveSetKey = 'live:events';
 const viewersKey = (eventId) => `viewers:${eventId}`;
 const peakKey = (eventId) => `peak:${eventId}`;
 const sessionKey = (eventId) => `session:${eventId}`;
+// Which cameras are currently feeding this event: sourceId -> sessionId.
+const sourcesKey = (eventId) => `sources:${eventId}`;
 
 async function markLive(eventId, sessionId) {
   await client.sAdd(liveSetKey, eventId);
@@ -21,6 +23,33 @@ async function markOffline(eventId) {
   await client.sRem(liveSetKey, eventId);
   await client.del(sessionKey(eventId));
   await client.del(viewersKey(eventId));
+  await client.del(sourcesKey(eventId));
+}
+
+// A camera started feeding. The event-level session pointer follows the most
+// recent source to go live so viewer join/leave telemetry still attributes to
+// a real open session.
+async function markSourceLive(eventId, sourceId, sessionId) {
+  await client.hSet(sourcesKey(eventId), String(sourceId), String(sessionId));
+  await markLive(eventId, sessionId);
+}
+
+// A camera stopped. Returns how many are still feeding, which is what decides
+// whether the event itself drops out of 'live' -- losing one of four cameras
+// must not interrupt the celebration.
+async function markSourceOffline(eventId, sourceId) {
+  await client.hDel(sourcesKey(eventId), String(sourceId));
+  return client.hLen(sourcesKey(eventId));
+}
+
+async function sessionIdForSource(eventId, sourceId) {
+  const value = await client.hGet(sourcesKey(eventId), String(sourceId));
+  return value ? Number(value) : null;
+}
+
+async function liveSourceIds(eventId) {
+  const map = await client.hGetAll(sourcesKey(eventId));
+  return Object.keys(map).map(Number);
 }
 
 async function currentSessionId(eventId) {
@@ -70,6 +99,10 @@ module.exports = {
   client,
   markLive,
   markOffline,
+  markSourceLive,
+  markSourceOffline,
+  sessionIdForSource,
+  liveSourceIds,
   currentSessionId,
   liveEventIds,
   addViewer,

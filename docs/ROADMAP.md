@@ -48,9 +48,18 @@ Unlocks professional events; a prerequisite for Phase 3's production tooling.
   (`POST /auth/event-token`); revocation is immediate because the grant row
   is re-read on every request. `manage_access` is host-only, so a delegate
   can never escalate.
-- ⬜ Multiple simultaneous named camera feeds per event (Stage, Bride, Groom,
-  Entrance, ...), replacing today's one-stream-key-per-event model.
-- ⬜ Per-source health monitoring; one feed dropping no longer risks the event.
+- ✅ Multiple simultaneous named camera feeds per event (Stage, Bride, Groom,
+  Entrance, ...), each with its own ingest name and stream key
+  (`/events/:id/sources`). Every event keeps a primary feed whose ingest name
+  is the Event ID, so existing encoder setups are untouched and pre-existing
+  events are backfilled on boot.
+- ✅ Per-source session tracking and liveness; the event stays `live` while any
+  feed is publishing, so one camera dropping mid-ceremony no longer interrupts
+  the celebration.
+- ⬜ Selecting *which* feed reaches the audience — the primary feed is still
+  the program. Operator switching and the AI director are Phase 4.
+- ⬜ Richer per-source health signals (bitrate, frame drops) beyond up/down;
+  needs SRS statistics polling.
 
 ## Phase 3 — Recording & Media Storage
 Everything AI-driven downstream depends on this existing first.

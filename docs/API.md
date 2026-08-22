@@ -100,6 +100,38 @@ count still drops when a tab closes.
 
 Fresh signed URLs for a live event. Lets a long stream outlive its CDN token.
 
+## Camera feeds (multi-camera ingest)
+
+An event can receive several simultaneous feeds — a phone, a DSLR through an
+encoder, a GoPro, an ATEM Mini — each with its own ingest name, its own stream
+key, and a label the production team chooses (Stage, Bride, Groom, Entrance).
+
+Every event is created with one **primary** feed whose ingest name *is* the
+Event ID and whose key is the event's `streamKey`. That is the feed the Event ID
+has always carried and what guests play back, so existing encoder setups are
+unaffected by multi-camera ingest. Additional cameras get
+`<eventId>-<suffix>` names.
+
+**Which feed reaches the audience is not yet selectable** — the primary feed is
+the program. Operator switching and the AI director are Phase 4.
+
+| Route | Caller | Purpose |
+| --- | --- | --- |
+| `POST /events/:eventId/sources` | `manage_stream` | Add a camera. Body: `label`. Returns the feed with its `streamKey` and full `ingest` endpoints. |
+| `GET /events/:eventId/sources?credentials=true` | `manage_stream` | All feeds with live status and `liveCount`. Keys and endpoints only when `credentials=true`. This is what a switcher UI polls. |
+| `PATCH /events/:eventId/sources/:sourceId` | `manage_stream` | Rename. Body: `label`. Safe mid-event — ingest names are random suffixes, never derived from the label, so an already-configured encoder keeps working. |
+| `DELETE /events/:eventId/sources/:sourceId` | `manage_stream` | Retires a camera; its key stops authorizing ingest immediately. The primary feed cannot be removed (409). |
+
+`GET /events/:eventId/credentials` also returns a `sources` array with every
+feed's endpoints, alongside the unchanged top-level primary-feed fields.
+
+### Feed liveness and event state
+
+Each feed opens its own `stream_sessions` row, and the event stays `live` while
+**any** feed is publishing. A camera dropping mid-ceremony closes only that
+feed's session — the event leaves `live` for `starting` only when the last feed
+stops. This is what keeps one failed camera from interrupting a celebration.
+
 ## Event roles & delegated access
 
 A host can authorize someone to act on a single event without handing over
@@ -127,7 +159,7 @@ Routes that accept a delegate as well as the host:
 
 | Permission | Routes |
 | --- | --- |
-| `manage_stream` | `GET /events/:id/credentials`, `POST /events/:id/start`, `POST /events/:id/end`, `POST /events/:id/webrtc/offer` |
+| `manage_stream` | `GET /events/:id/credentials`, `POST /events/:id/start`, `POST /events/:id/end`, `POST /events/:id/webrtc/offer`, all of `/events/:id/sources` |
 | `manage_chat` | `GET /events/:id/chat/participants`, message pin/delete, participant mute/remove |
 | `manage_guests` | all of `/events/:id/guests` |
 
@@ -182,11 +214,14 @@ All require the admin token. `X-Admin-Actor` is recorded in the audit log.
 
 ## Media server hooks — `POST /hooks/srs/*`
 
-`on_publish` is the ingest gate: it matches the stream key, rejects terminated
-events and banned publishers, opens a `stream_sessions` row, and flips the event
-live. `on_unpublish` closes the session and returns the event to `starting`.
-`on_play` gates pull playback. Each responds `{"code": 0}` to allow, non-zero to
-deny, which is the contract SRS expects.
+`on_publish` is the ingest gate: it resolves the stream name to a camera feed,
+matches that feed's own stream key, rejects terminated events and banned
+publishers, opens a `stream_sessions` row against the feed, and flips the event
+live. `on_unpublish` closes that feed's session and returns the event to
+`starting` **only when it was the last live feed**. `on_play` gates pull
+playback, resolving through the same feed table so an operator monitoring an
+individual camera is authorized like any viewer. Each responds `{"code": 0}` to
+allow, non-zero to deny, which is the contract SRS expects.
 
 Concurrency is counted through join/leave, not these hooks — HLS playback never
 triggers `on_play`, so counting both would double-count app viewers.

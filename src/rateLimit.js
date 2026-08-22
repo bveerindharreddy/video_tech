@@ -110,9 +110,19 @@ const accessManageLimiter = jsonLimiter({
   keyGenerator: (req) => String(req.publisher.id)
 });
 
+// /events/:id/sources — camera management during a live production. Roomy:
+// an operator legitimately polls the feed list while switching.
+const sourceManageLimiter = jsonLimiter({
+  windowMs: 60 * 1000,
+  limit: 240,
+  message: 'Too many camera-feed requests, try again in a minute.',
+  keyGenerator: actorKey
+});
+
 module.exports = {
   authTokenLimiter,
   accessManageLimiter,
+  sourceManageLimiter,
   joinLeaveLimiter,
   searchLimiter,
   eventCreateLimiter,

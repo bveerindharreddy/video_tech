@@ -2,7 +2,8 @@ const express = require('express');
 const db = require('../db');
 const redis = require('../redis');
 const asyncHandler = require('../asyncHandler');
-const { normalizeEventId } = require('../eventIds');
+const sources = require('../sources');
+const { normalizeStreamName } = require('../eventIds');
 
 const router = express.Router();
 
@@ -19,12 +20,12 @@ function paramValue(param, name) {
 }
 
 // HLS/FLV pull requests report the requested filename as `stream`, e.g.
-// "EV-XXXXXX-XXXXXXXX.m3u8" or "EV-XXXXXX-XXXXXXXX.flv", not the bare event
-// id RTMP publishes use. Strip the delivery-format suffix before treating it
-// as an Event ID, or every HLS playlist/segment fetch is denied as "unknown
-// event" and playback never starts.
-function streamToEventId(stream) {
-  return normalizeEventId(String(stream || '').replace(/\.(m3u8|ts|flv)$/i, ''));
+// "EV-XXXXXX-XXXXXXXX.m3u8" or "EV-XXXXXX-XXXXXXXX.flv", not the bare stream
+// name RTMP publishes use. Strip the delivery-format suffix before treating it
+// as one, or every HLS playlist/segment fetch is denied as "unknown event"
+// and playback never starts.
+function streamToName(stream) {
+  return normalizeStreamName(String(stream || '').replace(/\.(m3u8|ts|flv)$/i, ''));
 }
 
 // SRS reports SRT and WebRTC publishers through this same hook after
@@ -42,57 +43,71 @@ function detectProtocol(body) {
 }
 
 // Ingest authorization. Every camera class -- phone, DSLR through an encoder,
-// GoPro, ATEM Mini, YOLOBox -- lands here before a single frame is accepted.
+// GoPro, ATEM Mini, YOLOBox -- lands here before a single frame is accepted,
+// and every feed of a multi-camera event arrives here separately under its
+// own stream name and key.
 router.post('/on_publish', asyncHandler(async (req, res) => {
   const body = req.body || {};
-  const eventId = normalizeEventId(body.stream);
+  const streamName = streamToName(body.stream);
   const suppliedKey = paramValue(body.param, 'key');
 
-  if (!eventId || !suppliedKey) {
-    return deny(res, 'Missing event id or stream key');
+  if (!streamName || !suppliedKey) {
+    return deny(res, 'Missing stream name or stream key');
   }
 
-  const { rows } = await db.query(
-    `SELECT e.*, p.banned AS publisher_banned
-       FROM events e JOIN publishers p ON p.id = e.publisher_id
-      WHERE e.event_id = $1`,
-    [eventId]
-  );
-  const event = rows[0];
+  const source = await sources.findByIngestName(streamName);
 
-  if (!event) return deny(res, `Unknown event ${eventId}`);
-  if (event.stream_key !== suppliedKey) return deny(res, `Bad stream key for ${eventId}`);
-  if (event.terminated) return deny(res, `Event ${eventId} was terminated`);
-  if (event.publisher_banned) return deny(res, `Publisher for ${eventId} is banned`);
-  if (event.state === 'ended') return deny(res, `Event ${eventId} has ended`);
+  if (!source) return deny(res, `Unknown stream ${streamName}`);
+  if (source.stream_key !== suppliedKey) return deny(res, `Bad stream key for ${streamName}`);
+  if (source.terminated) return deny(res, `Event ${source.event_id} was terminated`);
+  if (source.publisher_banned) return deny(res, `Publisher for ${source.event_id} is banned`);
+  if (source.event_state === 'ended') return deny(res, `Event ${source.event_id} has ended`);
 
   const protocol = detectProtocol(body);
   const { rows: sessionRows } = await db.query(
-    `INSERT INTO stream_sessions (event_id, protocol, client_ip, srs_client_id)
-     VALUES ($1, $2, $3, $4) RETURNING id`,
-    [eventId, protocol, body.ip || null, body.client_id ? String(body.client_id) : null]
+    `INSERT INTO stream_sessions (event_id, source_id, protocol, client_ip, srs_client_id)
+     VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+    [
+      source.event_id,
+      source.id,
+      protocol,
+      body.ip || null,
+      body.client_id ? String(body.client_id) : null
+    ]
   );
 
   await db.query(
     `UPDATE events SET state = 'live', started_at = COALESCE(started_at, NOW())
       WHERE event_id = $1`,
-    [eventId]
+    [source.event_id]
   );
-  await redis.markLive(eventId, sessionRows[0].id);
+  await db.query('UPDATE event_sources SET last_live_at = NOW() WHERE id = $1', [source.id]);
+  await redis.markSourceLive(source.event_id, source.id, sessionRows[0].id);
 
-  console.log(`[hooks] ${eventId} live via ${protocol} from ${body.ip || 'unknown'}`);
+  console.log(
+    `[hooks] ${source.event_id} feed "${source.label}" live via ${protocol} from ${body.ip || 'unknown'}`
+  );
   return allow(res);
 }));
 
 // Fires on a clean stop *and* on an encoder dropout, so the event falls back to
 // 'starting' rather than 'ended'. A reconnect resumes it; only the host's
 // explicit end (or an operator terminate) closes an event for good.
+//
+// With several cameras on one event this only closes the feed that dropped:
+// the event leaves 'live' when the *last* one goes, so losing a single camera
+// mid-ceremony never interrupts the celebration.
 router.post('/on_unpublish', asyncHandler(async (req, res) => {
-  const eventId = normalizeEventId((req.body || {}).stream);
-  if (!eventId) return allow(res);
+  const streamName = streamToName((req.body || {}).stream);
+  if (!streamName) return allow(res);
 
-  const sessionId = await redis.currentSessionId(eventId);
+  const source = await sources.findByIngestName(streamName);
+  if (!source) return allow(res);
+
+  const eventId = source.event_id;
   const peak = await redis.peakViewers(eventId);
+  const sessionId =
+    (await redis.sessionIdForSource(eventId, source.id)) || (await redis.currentSessionId(eventId));
 
   if (sessionId) {
     await db.query(
@@ -103,6 +118,15 @@ router.post('/on_unpublish', asyncHandler(async (req, res) => {
     );
   }
 
+  const remaining = await redis.markSourceOffline(eventId, source.id);
+
+  if (remaining > 0) {
+    console.log(
+      `[hooks] ${eventId} feed "${source.label}" stopped, ${remaining} still live — event continues`
+    );
+    return allow(res);
+  }
+
   await db.query(
     `UPDATE events SET state = 'starting' WHERE event_id = $1 AND state = 'live'`,
     [eventId]
@@ -110,22 +134,20 @@ router.post('/on_unpublish', asyncHandler(async (req, res) => {
   await redis.markOffline(eventId);
   await redis.clearPeak(eventId);
 
-  console.log(`[hooks] ${eventId} ingest stopped (peak ${peak})`);
+  console.log(`[hooks] ${eventId} last feed stopped (peak ${peak})`);
   return allow(res);
 }));
 
 // Playback authorization for pull protocols (FLV, WebRTC). Concurrency is
 // counted through the join/leave API instead, so these only gate access.
+// Resolves through the source table so an operator monitoring an individual
+// camera feed is authorized the same way an audience member is.
 router.post('/on_play', asyncHandler(async (req, res) => {
-  const eventId = streamToEventId((req.body || {}).stream);
-  const { rows } = await db.query(
-    'SELECT state, terminated FROM events WHERE event_id = $1',
-    [eventId]
-  );
-  const event = rows[0];
+  const streamName = streamToName((req.body || {}).stream);
+  const source = await sources.findByIngestName(streamName);
 
-  if (!event) return deny(res, `Unknown event ${eventId}`);
-  if (event.terminated) return deny(res, `Event ${eventId} was terminated`);
+  if (!source) return deny(res, `Unknown stream ${streamName}`);
+  if (source.terminated) return deny(res, `Event ${source.event_id} was terminated`);
 
   return allow(res);
 }));

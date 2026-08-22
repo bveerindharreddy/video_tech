@@ -37,7 +37,8 @@ test.before(async () => {
   baseUrl = `http://127.0.0.1:${server.address().port}`;
   await db.query(
     `TRUNCATE viewer_events, stream_sessions, chat_messages, chat_participants,
-              event_guests, event_access, events, admin_actions RESTART IDENTITY CASCADE`
+              event_guests, event_access, event_sources, events, admin_actions
+              RESTART IDENTITY CASCADE`
   );
   // start() just seeded (or reused) the bootstrap publisher via
   // ON CONFLICT DO NOTHING. Drop any *other* publisher row here so a
@@ -584,6 +585,212 @@ test('a photographer cannot touch the livestream', async () => {
     headers: asPhotographer()
   });
   assert.equal(end.status, 403);
+});
+
+test('a multi-camera event ingests several named feeds at once', async () => {
+  const created = await api('/api/v1/events', {
+    method: 'POST',
+    headers: asPublisher(),
+    body: JSON.stringify({ title: 'Multi-camera wedding', hostName: 'Studio' })
+  });
+  const multi = created.body;
+
+  // Every event starts with exactly one feed, and its ingest name is the
+  // Event ID itself -- the endpoint hosts have always used.
+  const initial = await api(`/api/v1/events/${multi.eventId}/sources`, { headers: asPublisher() });
+  assert.equal(initial.body.count, 1);
+  assert.equal(initial.body.sources[0].isPrimary, true);
+  assert.equal(initial.body.sources[0].ingestName, multi.eventId);
+  assert.equal(initial.body.sources[0].live, false);
+
+  const stage = await api(`/api/v1/events/${multi.eventId}/sources`, {
+    method: 'POST',
+    headers: asPublisher(),
+    body: JSON.stringify({ label: 'Stage' })
+  });
+  assert.equal(stage.status, 201);
+  assert.equal(stage.body.isPrimary, false);
+  assert.notEqual(stage.body.ingestName, multi.eventId, 'a second camera gets its own stream name');
+  assert.notEqual(stage.body.streamKey, multi.streamKey, 'and its own key');
+  assert.ok(stage.body.ingest.rtmp.combined.includes(stage.body.ingestName));
+
+  const bride = await api(`/api/v1/events/${multi.eventId}/sources`, {
+    method: 'POST',
+    headers: asPublisher(),
+    body: JSON.stringify({ label: 'Bride' })
+  });
+  assert.equal(bride.status, 201);
+
+  // A camera's key only authorizes its own feed.
+  const wrongKey = await api('/hooks/srs/on_publish', {
+    method: 'POST',
+    body: JSON.stringify({ stream: stage.body.ingestName, param: `?key=${multi.streamKey}` })
+  });
+  assert.equal(wrongKey.body.code, 1);
+
+  const publish = (ingestName, key, clientId) =>
+    api('/hooks/srs/on_publish', {
+      method: 'POST',
+      body: JSON.stringify({
+        client_id: clientId, ip: '10.0.0.20', app: 'live', stream: ingestName, param: `?key=${key}`
+      })
+    });
+
+  assert.equal((await publish(multi.eventId, multi.streamKey, '910')).body.code, 0);
+  assert.equal((await publish(stage.body.ingestName, stage.body.streamKey, '911')).body.code, 0);
+  assert.equal((await publish(bride.body.ingestName, bride.body.streamKey, '912')).body.code, 0);
+
+  const allLive = await api(`/api/v1/events/${multi.eventId}/sources`, { headers: asPublisher() });
+  assert.equal(allLive.body.liveCount, 3, 'three cameras feeding one event');
+  assert.equal((await api(`/api/v1/events/${multi.eventId}`)).body.state, 'live');
+
+  // The point of the whole phase: losing one camera mid-ceremony must not
+  // interrupt the event.
+  await api('/hooks/srs/on_unpublish', {
+    method: 'POST',
+    body: JSON.stringify({ stream: stage.body.ingestName })
+  });
+
+  const afterDrop = await api(`/api/v1/events/${multi.eventId}`);
+  assert.equal(afterDrop.body.state, 'live', 'a dropped camera does not end the event');
+
+  const remaining = await api(`/api/v1/events/${multi.eventId}/sources`, { headers: asPublisher() });
+  assert.equal(remaining.body.liveCount, 2);
+  assert.equal(remaining.body.sources.find((s) => s.label === 'Stage').live, false);
+
+  // Only when the last feed goes does the event fall back to 'starting'.
+  await api('/hooks/srs/on_unpublish', {
+    method: 'POST', body: JSON.stringify({ stream: bride.body.ingestName })
+  });
+  assert.equal((await api(`/api/v1/events/${multi.eventId}`)).body.state, 'live');
+
+  await api('/hooks/srs/on_unpublish', {
+    method: 'POST', body: JSON.stringify({ stream: multi.eventId })
+  });
+  assert.equal((await api(`/api/v1/events/${multi.eventId}`)).body.state, 'starting');
+
+  // Each feed's connection is attributed to its own camera.
+  const { rows } = await db.query(
+    `SELECT s.label, COUNT(ss.id)::int AS sessions
+       FROM event_sources s LEFT JOIN stream_sessions ss ON ss.source_id = s.id
+      WHERE s.event_id = $1 GROUP BY s.label ORDER BY s.label`,
+    [multi.eventId]
+  );
+  assert.deepEqual(rows, [
+    { label: 'Bride', sessions: 1 },
+    { label: 'Main', sessions: 1 },
+    { label: 'Stage', sessions: 1 }
+  ]);
+});
+
+test('camera feeds can be renamed and retired without disturbing the others', async () => {
+  const created = await api('/api/v1/events', {
+    method: 'POST',
+    headers: asPublisher(),
+    body: JSON.stringify({ title: 'Feed management', hostName: 'Studio' })
+  });
+  const managed = created.body;
+
+  const extra = await api(`/api/v1/events/${managed.eventId}/sources`, {
+    method: 'POST',
+    headers: asPublisher(),
+    body: JSON.stringify({ label: 'Camera 2' })
+  });
+
+  // Renaming is safe mid-event: the ingest name is a random suffix, never
+  // derived from the label, so an already-configured encoder keeps working.
+  const renamed = await api(`/api/v1/events/${managed.eventId}/sources/${extra.body.id}`, {
+    method: 'PATCH',
+    headers: asPublisher(),
+    body: JSON.stringify({ label: 'Entrance' })
+  });
+  assert.equal(renamed.status, 200);
+  assert.equal(renamed.body.label, 'Entrance');
+  assert.equal(renamed.body.ingestName, extra.body.ingestName, 'renaming never moves the endpoint');
+
+  assert.equal(
+    (await api('/hooks/srs/on_publish', {
+      method: 'POST',
+      body: JSON.stringify({
+        client_id: '920', stream: extra.body.ingestName, param: `?key=${extra.body.streamKey}`
+      })
+    })).body.code,
+    0,
+    'the encoder configured before the rename still publishes'
+  );
+
+  // The primary feed is what the Event ID itself carries, so it cannot be
+  // removed out from under every guest's playback URL.
+  const primary = (await api(`/api/v1/events/${managed.eventId}/sources`, {
+    headers: asPublisher()
+  })).body.sources.find((source) => source.isPrimary);
+
+  const removePrimary = await api(
+    `/api/v1/events/${managed.eventId}/sources/${primary.id}`,
+    { method: 'DELETE', headers: asPublisher() }
+  );
+  assert.equal(removePrimary.status, 409);
+
+  // Retiring a camera stops its key authorizing ingest immediately.
+  const removed = await api(`/api/v1/events/${managed.eventId}/sources/${extra.body.id}`, {
+    method: 'DELETE',
+    headers: asPublisher()
+  });
+  assert.equal(removed.status, 200);
+
+  const afterRemoval = await api('/hooks/srs/on_publish', {
+    method: 'POST',
+    body: JSON.stringify({
+      client_id: '921', stream: extra.body.ingestName, param: `?key=${extra.body.streamKey}`
+    })
+  });
+  assert.equal(afterRemoval.body.code, 1);
+
+  const listed = await api(`/api/v1/events/${managed.eventId}/sources`, { headers: asPublisher() });
+  assert.equal(listed.body.count, 1, 'only the primary feed remains');
+
+  // Close this event out; later tests assert on how many events are live.
+  await api(`/api/v1/events/${managed.eventId}/end`, { method: 'POST', headers: asPublisher() });
+});
+
+test('an authorized cameraman manages the feeds, a photographer cannot', async () => {
+  const created = await api('/api/v1/events', {
+    method: 'POST',
+    headers: asPublisher(),
+    body: JSON.stringify({ title: 'Delegated production', hostName: 'Studio' })
+  });
+  const production = created.body;
+
+  const eventTokenFor = async (role) => {
+    const granted = await api(`/api/v1/events/${production.eventId}/access`, {
+      method: 'POST',
+      headers: asPublisher(),
+      body: JSON.stringify({ role, label: `${role} for the shoot` })
+    });
+    const exchanged = await api('/api/v1/auth/event-token', {
+      method: 'POST',
+      body: JSON.stringify({ accessToken: granted.body.accessToken })
+    });
+    return { Authorization: `Bearer ${exchanged.body.token}` };
+  };
+
+  const asOperator = await eventTokenFor('operator');
+  const added = await api(`/api/v1/events/${production.eventId}/sources`, {
+    method: 'POST',
+    headers: asOperator,
+    body: JSON.stringify({ label: 'Drone' })
+  });
+  assert.equal(added.status, 201, 'the cameraman sets up their own feeds');
+  assert.ok(added.body.streamKey, 'and receives the key to configure the encoder');
+
+  const asPhotographer = await eventTokenFor('photographer');
+  const denied = await api(`/api/v1/events/${production.eventId}/sources`, {
+    method: 'POST',
+    headers: asPhotographer,
+    body: JSON.stringify({ label: 'Should not exist' })
+  });
+  assert.equal(denied.status, 403);
+  assert.equal(denied.body.requiredPermission, 'manage_stream');
 });
 
 test('terminating an event blocks any further ingest', async () => {

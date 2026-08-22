@@ -75,9 +75,21 @@ function newAccessToken() {
   return `ea_${crypto.randomBytes(24).toString('hex')}`;
 }
 
+// Ingest name for a secondary camera: the event id plus a short random block,
+// e.g. EV-MF25GG-SAZ8Y67M-K3W9QP. Deliberately not derived from the label --
+// a cameraman configures their encoder once, and renaming the feed from
+// "Camera 2" to "Bride" must not invalidate what they typed in.
+function newSourceIngestName(eventId) {
+  return `${normalizeEventId(eventId)}-${base32(crypto.randomBytes(4)).slice(0, 6)}`;
+}
+
 function normalizeEventId(input) {
   return String(input || '').trim().toUpperCase();
 }
+
+// Ingest names (event ids and camera-source names alike) are normalized the
+// same way; the separate name documents intent at the call site.
+const normalizeStreamName = normalizeEventId;
 
 module.exports = {
   newEventId,
@@ -86,5 +98,7 @@ module.exports = {
   newViewerId,
   newInviteToken,
   newAccessToken,
-  normalizeEventId
+  newSourceIngestName,
+  normalizeEventId,
+  normalizeStreamName
 };

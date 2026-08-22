@@ -36,6 +36,44 @@ CREATE INDEX IF NOT EXISTS events_state_idx ON events (state);
 CREATE INDEX IF NOT EXISTS events_publisher_idx ON events (publisher_id);
 CREATE INDEX IF NOT EXISTS events_scheduled_idx ON events (scheduled_for);
 
+-- One camera feed into an event: a phone, a DSLR through an encoder, a GoPro,
+-- an ATEM Mini. Each carries its own ingest name and stream key so a single
+-- event can receive several simultaneous feeds, an operator can name them
+-- (Stage, Bride, Groom, Entrance), and revoking one camera never disturbs the
+-- others.
+--
+-- Every event has exactly one primary source whose ingest_name IS the event id
+-- and whose stream_key is the event's own -- that is the feed the Event ID has
+-- always carried, and it remains what guests play back. Additional sources are
+-- ingested and monitored alongside it; selecting which one reaches the audience
+-- is Phase 4 (multi-camera production).
+CREATE TABLE IF NOT EXISTS event_sources (
+  id           BIGSERIAL PRIMARY KEY,
+  event_id     TEXT NOT NULL REFERENCES events(event_id) ON DELETE CASCADE,
+  label        TEXT NOT NULL,
+  ingest_name  TEXT NOT NULL UNIQUE,
+  stream_key   TEXT NOT NULL UNIQUE,
+  is_primary   BOOLEAN NOT NULL DEFAULT FALSE,
+  removed      BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_live_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS event_sources_event_idx ON event_sources (event_id);
+-- One primary per event, enforced rather than assumed.
+CREATE UNIQUE INDEX IF NOT EXISTS event_sources_primary_idx
+  ON event_sources (event_id) WHERE is_primary;
+
+-- Backfills a primary source for any event created before multi-camera ingest
+-- existed, so their encoders keep publishing to the same endpoint. Idempotent:
+-- schema.sql is re-applied on every boot.
+INSERT INTO event_sources (event_id, label, ingest_name, stream_key, is_primary)
+  SELECT e.event_id, 'Main', e.event_id, e.stream_key, TRUE
+    FROM events e
+   WHERE NOT EXISTS (
+     SELECT 1 FROM event_sources s WHERE s.event_id = e.event_id AND s.is_primary
+   );
+
 -- One row per ingest connection. A single event may be republished after a
 -- dropout, so an event can own several sessions.
 CREATE TABLE IF NOT EXISTS stream_sessions (
@@ -50,8 +88,14 @@ CREATE TABLE IF NOT EXISTS stream_sessions (
   total_joins   INTEGER NOT NULL DEFAULT 0
 );
 
+-- Which camera this connection came from. Nullable so sessions recorded
+-- before multi-camera ingest keep their history.
+ALTER TABLE stream_sessions
+  ADD COLUMN IF NOT EXISTS source_id BIGINT REFERENCES event_sources(id) ON DELETE SET NULL;
+
 CREATE INDEX IF NOT EXISTS stream_sessions_event_idx ON stream_sessions (event_id);
 CREATE INDEX IF NOT EXISTS stream_sessions_open_idx ON stream_sessions (event_id) WHERE ended_at IS NULL;
+CREATE INDEX IF NOT EXISTS stream_sessions_source_idx ON stream_sessions (source_id);
 
 -- Raw viewer telemetry. Drop-off reporting is derived from these rows.
 CREATE TABLE IF NOT EXISTS viewer_events (

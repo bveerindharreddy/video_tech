@@ -36,22 +36,25 @@ function playbackUrls(eventId) {
   };
 }
 
-// Every publisher path lands on the same `live/<eventId>` stream, so the Event
-// ID created at invitation time is what actually carries the broadcast.
-function ingestEndpoints(eventId, streamKey) {
+// Ingest endpoints for one camera feed. `ingestName` is the stream name that
+// camera publishes as: the Event ID itself for an event's primary source (so
+// the ID created at invitation time still carries the broadcast, exactly as
+// before multi-camera ingest), or `<eventId>-<suffix>` for an additional
+// camera. Every protocol path lands on `live/<ingestName>`.
+function ingestEndpoints(ingestName, streamKey) {
   const { rtmpHost, rtmpPort, srtHost, srtPort, app } = config.ingest;
-  const streamId = `#!::r=${app}/${eventId},m=publish,key=${streamKey}`;
+  const streamId = `#!::r=${app}/${ingestName},m=publish,key=${streamKey}`;
 
   return {
     rtmp: {
       url: `rtmp://${rtmpHost}:${rtmpPort}/${app}`,
-      streamKey: `${eventId}?key=${streamKey}`,
+      streamKey: `${ingestName}?key=${streamKey}`,
       // Single-field form for encoders without a separate stream key input.
-      combined: `rtmp://${rtmpHost}:${rtmpPort}/${app}/${eventId}?key=${streamKey}`
+      combined: `rtmp://${rtmpHost}:${rtmpPort}/${app}/${ingestName}?key=${streamKey}`
     },
     rtmps: {
       url: `rtmps://${rtmpHost}/${app}`,
-      streamKey: `${eventId}?key=${streamKey}`
+      streamKey: `${ingestName}?key=${streamKey}`
     },
     srt: {
       url: `srt://${srtHost}:${srtPort}?streamid=${encodeURIComponent(streamId)}`,
@@ -66,9 +69,9 @@ function ingestEndpoints(eventId, streamKey) {
 // webrtc:// scheme. Server-side only: it is passed to SRS's internal HTTP
 // API, never exposed to a browser directly (see src/routes/events.js's
 // /webrtc/offer proxy — SRS's raw API port stays off the public internet).
-function webrtcStreamUrl(eventId, streamKey) {
+function webrtcStreamUrl(ingestName, streamKey) {
   const { rtmpHost, app } = config.ingest;
-  return `webrtc://${rtmpHost}/${app}/${eventId}?key=${streamKey}`;
+  return `webrtc://${rtmpHost}/${app}/${ingestName}?key=${streamKey}`;
 }
 
 module.exports = { signCdnPath, playbackUrls, ingestEndpoints, webrtcStreamUrl };
