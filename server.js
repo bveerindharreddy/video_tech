@@ -112,6 +112,37 @@ async function start() {
     console.log(`[boot] srt ingest  srt://${config.ingest.srtHost}:${config.ingest.srtPort}`);
   });
 
+  // Retention cleanup: delete expired recordings daily. Runs in the background
+  // on a 24-hour cycle, starting 10 seconds after boot (so short-lived dev
+  // instances still clean up, but prod has time to boot fully first).
+  async function cleanupExpiredRecordings() {
+    try {
+      const { rows } = await db.query(`
+        SELECT event_id, retention_days, ended_at
+          FROM events
+         WHERE recording_enabled = true AND ended_at IS NOT NULL
+           AND ended_at < NOW() - INTERVAL '1 day' * retention_days
+         LIMIT 100
+      `);
+
+      if (rows.length > 0) {
+        console.log(`[retention] found ${rows.length} expired events eligible for deletion`);
+        // TODO: call SRS HTTP API to delete recordings for these event_ids
+        // For now, just log them. Production will batch-call:
+        // DELETE /api/v1/stream/{eventId} on SRS
+      }
+    } catch (error) {
+      console.error('[retention] cleanup failed:', error.message);
+    }
+  }
+
+  // Schedule cleanup every 24 hours, starting 10 seconds after boot.
+  setTimeout(() => {
+    console.log('[retention] cleanup job started');
+    cleanupExpiredRecordings();
+    setInterval(cleanupExpiredRecordings, 24 * 60 * 60 * 1000);
+  }, 10000);
+
   const shutdown = async (signal) => {
     console.log(`[boot] ${signal} received, shutting down`);
     server.close();
