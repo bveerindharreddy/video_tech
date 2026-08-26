@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>You're Invited — Vivent</title>
+    <link rel="stylesheet" href="/theme.css" />
+    <link rel="icon" href="/icons/icon-192.png" />
+    <style>
+      /* Invitation card; design system in /theme.css. */
+      body { display: flex; align-items: center; justify-content: center; padding: 1.5rem 1.1rem 2.5rem; }
+
+      .invite {
+        max-width: 440px; width: 100%;
+        background: var(--card); border-radius: var(--radius-xl);
+        padding: 0 0 1.7rem; overflow: hidden;
+        box-shadow: var(--shadow-lg);
+        animation: rise .5s var(--ease) both;
+      }
+      @keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+
+      /* Black identity block at the top, mirroring the mobile app header. */
+      .invite .cap {
+        background: var(--ink); color: #fff; padding: 1.5rem 1.6rem 1.7rem;
+        text-align: center;
+      }
+      .invite .cap .brandmark { background: var(--violet); margin: 0 auto .95rem; }
+      .invite .cap .eyebrow { color: var(--yellow); margin-bottom: .55rem; }
+      .invite .cap h1 { font-size: 1.6rem; color: #fff; margin-bottom: .35rem; line-height: 1.2; }
+      .invite .cap .host { color: rgba(255,255,255,.62); font-size: .92rem; }
+
+      .invite .body { padding: 1.4rem 1.6rem 0; }
+      .blurb { color: var(--ink-2); font-size: .89rem; margin: 0 0 1.15rem; line-height: 1.6; text-align: center; }
+
+      .when {
+        display: flex; align-items: center; gap: .85rem;
+        background: var(--tile-lav); color: var(--ink-on-lav);
+        border-radius: var(--radius); padding: .9rem 1rem; margin-bottom: 1.4rem;
+      }
+      .when .cal {
+        flex-shrink: 0; width: 46px; height: 46px; border-radius: 12px;
+        background: var(--card); color: var(--ink);
+        display: grid; place-content: center; text-align: center; line-height: 1;
+        box-shadow: var(--shadow-xs);
+      }
+      .when .cal .d { font-size: 1.15rem; font-weight: 750; }
+      .when .cal .m { font-size: .58rem; letter-spacing: .09em; text-transform: uppercase; margin-top: 3px; font-weight: 650; }
+      .when .main { font-weight: 620; font-size: .93rem; }
+      .when .sub { font-size: .8rem; opacity: .75; margin-top: .1rem; }
+
+      .greeting { text-align: center; font-size: 1rem; margin: 0 0 .95rem; color: var(--ink-2); }
+      .greeting strong { color: var(--ink); font-weight: 680; }
+
+      .answers { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin-bottom: .85rem; }
+      .answers button {
+        display: flex; flex-direction: column; align-items: center; gap: .3rem;
+        padding: .85rem .5rem; font-size: .82rem; font-weight: 620;
+        border-radius: var(--radius);
+      }
+      .answers button .g { font-size: 1.2rem; line-height: 1; }
+      /* Selected state has to be unmistakable: fill, border and a small lift. */
+      .answers button.sel-yes.active {
+        background: var(--tile-green); color: var(--ink-on-green);
+        border-color: #a9dcb8; transform: translateY(-2px);
+      }
+      .answers button.sel-maybe.active {
+        background: var(--tile-yellow); color: var(--ink-on-yellow);
+        border-color: #ecd08d; transform: translateY(-2px);
+      }
+      .answers button.sel-no.active {
+        background: var(--tile-pink); color: var(--ink-on-pink);
+        border-color: #f0bcc3; transform: translateY(-2px);
+      }
+
+      .submit { margin-top: .7rem; }
+      .status { min-height: 1.4rem; margin-top: .75rem; font-size: .87rem; text-align: center; color: var(--green); }
+      .watch {
+        display: block; text-align: center; margin-top: 1.2rem;
+        color: var(--violet); text-decoration: none; font-size: .87rem; font-weight: 600;
+      }
+      .watch:hover { text-decoration: underline; }
+
+      .loading { text-align: center; padding: 3rem 1.5rem; color: var(--ink-3); }
+    </style>
+  </head>
+  <body>
+    <div class="invite" id="card">
+      <p class="loading">Opening your invitation…</p>
+    </div>
+
+    <script>
+      const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (c) =>
+        ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+      const token = new URLSearchParams(location.search).get('t');
+      const card = document.getElementById('card');
+      let invite = null;
+
+      async function load() {
+        if (!token) {
+          card.innerHTML = '<p class="loading">This link is missing its invitation code.</p>';
+          return;
+        }
+        try {
+          const response = await fetch(`/api/v1/rsvp/${encodeURIComponent(token)}`);
+          invite = await response.json();
+          if (!response.ok) throw new Error(invite.error || 'Invitation not found');
+          render();
+        } catch (error) {
+          card.innerHTML = `<p class="loading">${escapeHtml(error.message)}</p>`;
+        }
+      }
+
+      function render() {
+        const date = invite.event.scheduledFor ? new Date(invite.event.scheduledFor) : null;
+        const cal = date
+          ? `<div class="cal"><span class="d">${date.getDate()}</span>
+             <span class="m">${date.toLocaleString([], { month: 'short' })}</span></div>`
+          : '<div class="cal"><span class="d">?</span></div>';
+        const when = date
+          ? `<div><div class="main">${date.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</div>
+             <div class="sub">${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div></div>`
+          : '<div><div class="main">Date to be announced</div><div class="sub">Your host will confirm soon</div></div>';
+
+        card.innerHTML = `
+          <div class="cap">
+            <div class="brandmark">V</div>
+            <p class="eyebrow">You're invited</p>
+            <h1>${escapeHtml(invite.event.title)}</h1>
+            <div class="host">Hosted by ${escapeHtml(invite.event.hostName)}</div>
+          </div>
+
+          <div class="body">
+            ${invite.event.description ? `<p class="blurb">${escapeHtml(invite.event.description)}</p>` : ''}
+
+            <div class="when">${cal}${when}</div>
+
+            <p class="greeting">Hello <strong>${escapeHtml(invite.guestName)}</strong> — can you join us?</p>
+            <div class="answers">
+              <button class="sel-yes" data-answer="yes"><span class="g">🎉</span>Yes</button>
+              <button class="sel-maybe" data-answer="maybe"><span class="g">🤔</span>Maybe</button>
+              <button class="sel-no" data-answer="no"><span class="g">💔</span>No</button>
+            </div>
+            <textarea id="note" rows="2" maxlength="2000"
+              placeholder="Add a note for your host (optional)">${escapeHtml(invite.rsvpNote || '')}</textarea>
+            <button class="primary block submit" id="submit">${invite.respondedAt ? 'Update my answer' : 'Send RSVP'}</button>
+            <div class="status" id="status">${invite.respondedAt ? `You replied “${escapeHtml(invite.rsvpStatus)}”.` : ''}</div>
+
+            <a class="watch" href="/watch.html">Watch the livestream when it starts →</a>
+          </div>`;
+
+        let choice = invite.rsvpStatus === 'pending' ? null : invite.rsvpStatus;
+        const paint = () => card.querySelectorAll('[data-answer]').forEach((b) =>
+          b.classList.toggle('active', b.dataset.answer === choice));
+        paint();
+
+        card.querySelectorAll('[data-answer]').forEach((btn) => {
+          btn.addEventListener('click', () => { choice = btn.dataset.answer; paint(); });
+        });
+
+        document.getElementById('submit').addEventListener('click', async () => {
+          const status = document.getElementById('status');
+          if (!choice) { status.style.color = 'var(--gold)'; status.textContent = 'Pick an answer first.'; return; }
+          try {
+            const response = await fetch(`/api/v1/rsvp/${encodeURIComponent(token)}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ status: choice, note: document.getElementById('note').value.trim() || undefined })
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Could not send your RSVP');
+            invite = data;
+            status.style.color = 'var(--mint)';
+            status.textContent = 'Thank you — your host has been told.';
+          } catch (error) {
+            status.style.color = '#ffb0b0';
+            status.textContent = error.message;
+          }
+        });
+      }
+
+      load();
+    </script>
+  </body>
+</html>

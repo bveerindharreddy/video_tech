@@ -84,13 +84,17 @@ router.get('/events', asyncHandler(async (req, res) => {
 
   const { rows } = state
     ? await db.query(
-        `SELECT e.*, p.name AS publisher_name, p.banned AS publisher_banned
+        `SELECT e.*, p.name AS publisher_name, p.banned AS publisher_banned,
+                (SELECT COUNT(*) FROM event_sources s
+                  WHERE s.event_id = e.event_id AND s.removed = FALSE) AS source_count
            FROM events e JOIN publishers p ON p.id = e.publisher_id
           WHERE e.state = $1 ORDER BY e.created_at DESC LIMIT $2`,
         [state, limit]
       )
     : await db.query(
-        `SELECT e.*, p.name AS publisher_name, p.banned AS publisher_banned
+        `SELECT e.*, p.name AS publisher_name, p.banned AS publisher_banned,
+                (SELECT COUNT(*) FROM event_sources s
+                  WHERE s.event_id = e.event_id AND s.removed = FALSE) AS source_count
            FROM events e JOIN publishers p ON p.id = e.publisher_id
           ORDER BY e.state = 'live' DESC, e.created_at DESC LIMIT $1`,
         [limit]
@@ -107,6 +111,10 @@ router.get('/events', asyncHandler(async (req, res) => {
       scheduledFor: row.scheduled_for,
       startedAt: row.started_at,
       endedAt: row.ended_at,
+      // Camera/source status, so operators can see at a glance that an event
+      // is live on three of four feeds rather than just "live".
+      sources: Number(row.source_count),
+      liveSources: (await redis.liveSourceIds(row.event_id)).length,
       viewers: row.state === 'live' ? await redis.viewerCount(row.event_id) : 0,
       peakViewers: await redis.peakViewers(row.event_id)
     }))
@@ -162,11 +170,26 @@ router.get('/events/:eventId/report', asyncHandler(async (req, res) => {
   }
 
   const { rows: sessions } = await db.query(
-    `SELECT id, protocol, client_ip, started_at, ended_at, peak_viewers, total_joins,
-            EXTRACT(EPOCH FROM (COALESCE(ended_at, NOW()) - started_at))::int AS duration_seconds
-       FROM stream_sessions WHERE event_id = $1 ORDER BY started_at`,
+    `SELECT s.id, s.protocol, s.client_ip, s.started_at, s.ended_at, s.peak_viewers, s.total_joins,
+            src.label AS source_label,
+            EXTRACT(EPOCH FROM (COALESCE(s.ended_at, NOW()) - s.started_at))::int AS duration_seconds
+       FROM stream_sessions s
+       LEFT JOIN event_sources src ON src.id = s.source_id
+      WHERE s.event_id = $1 ORDER BY s.started_at`,
     [eventId]
   );
+
+  // Per-camera status for the operator's "is every feed up?" view.
+  const { rows: sourceRows } = await db.query(
+    `SELECT s.id, s.label, s.ingest_name, s.is_primary, s.last_live_at,
+            COUNT(ss.id)::int AS sessions
+       FROM event_sources s
+       LEFT JOIN stream_sessions ss ON ss.source_id = s.id
+      WHERE s.event_id = $1 AND s.removed = FALSE
+      GROUP BY s.id ORDER BY s.is_primary DESC, s.created_at`,
+    [eventId]
+  );
+  const liveSourceIds = new Set(await redis.liveSourceIds(eventId));
 
   const { rows: totals } = await db.query(
     `SELECT
@@ -221,6 +244,15 @@ router.get('/events/:eventId/report', asyncHandler(async (req, res) => {
       endedAt: event.ended_at
     },
     sessions,
+    sources: sourceRows.map((row) => ({
+      id: row.id,
+      label: row.label,
+      ingestName: row.ingest_name,
+      isPrimary: row.is_primary,
+      live: liveSourceIds.has(Number(row.id)),
+      sessions: row.sessions,
+      lastLiveAt: row.last_live_at
+    })),
     audience: {
       joins: totals[0].joins,
       leaves: totals[0].leaves,

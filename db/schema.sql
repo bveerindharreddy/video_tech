@@ -32,6 +32,13 @@ CREATE TABLE IF NOT EXISTS events (
     CHECK (state IN ('scheduled', 'starting', 'live', 'ended'))
 );
 
+-- Recording settings live on the event so they are fixed before the first
+-- frame arrives. Recording is on unless the host opts out (vision section 7).
+ALTER TABLE events
+  ADD COLUMN IF NOT EXISTS recording_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE events
+  ADD COLUMN IF NOT EXISTS retention_days INTEGER NOT NULL DEFAULT 7;
+
 CREATE INDEX IF NOT EXISTS events_state_idx ON events (state);
 CREATE INDEX IF NOT EXISTS events_publisher_idx ON events (publisher_id);
 CREATE INDEX IF NOT EXISTS events_scheduled_idx ON events (scheduled_for);

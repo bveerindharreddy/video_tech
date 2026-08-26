@@ -4,74 +4,127 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Vivent Operations</title>
+    <link rel="stylesheet" href="/theme.css" />
+    <link rel="icon" href="/icons/icon-192.png" />
     <style>
-      :root { color-scheme: dark; font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif; }
-      * { box-sizing: border-box; }
-      body { margin: 0; background: linear-gradient(160deg, #07111f 0%, #0f2035 100%); color: #f5f7fb; min-height: 100vh; }
-      .shell { max-width: 1180px; margin: 0 auto; padding: 1.75rem 1.25rem 3rem; }
-      header { display: flex; flex-wrap: wrap; gap: 1rem; justify-content: space-between; align-items: flex-end; margin-bottom: 1.5rem; }
-      h1 { margin: 0 0 0.25rem; font-size: 1.7rem; }
-      .muted { color: #93a7bb; margin: 0; font-size: 0.92rem; }
-      .panel { background: rgba(8, 15, 29, 0.92); border: 1px solid rgba(255,255,255,0.11); border-radius: 14px; padding: 1.1rem; }
-      .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.8rem; margin-bottom: 1.25rem; }
-      .stat { padding: 0.85rem 1rem; border-radius: 12px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08); }
-      .stat span { font-size: 0.82rem; color: #93a7bb; text-transform: uppercase; letter-spacing: 0.04em; }
-      .stat strong { display: block; font-size: 1.6rem; margin-top: 0.3rem; }
-      .stat.live strong { color: #57e39b; }
-      input, button, select { border-radius: 9px; border: 1px solid rgba(255,255,255,0.16); padding: 0.6rem 0.7rem; font: inherit; }
-      input, select { background: rgba(255,255,255,0.06); color: white; }
-      button { background: rgba(255,255,255,0.1); color: #eaf2ff; cursor: pointer; font-weight: 600; }
-      button:hover { background: rgba(255,255,255,0.17); }
-      button.danger { background: rgba(255, 86, 86, 0.18); border-color: rgba(255,86,86,0.4); color: #ffb3b3; }
-      button.primary { background: linear-gradient(135deg, #4f8cff, #2ac6ff); border-color: transparent; color: white; }
-      table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
-      th { text-align: left; color: #93a7bb; font-weight: 600; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; padding: 0.5rem 0.6rem; border-bottom: 1px solid rgba(255,255,255,0.1); }
-      td { padding: 0.65rem 0.6rem; border-bottom: 1px solid rgba(255,255,255,0.06); vertical-align: middle; }
-      code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.88em; color: #9fd8ff; }
-      .badge { display: inline-block; padding: 0.15rem 0.55rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; background: rgba(255,255,255,0.1); }
-      .badge.live { background: rgba(87, 227, 155, 0.18); color: #57e39b; }
-      .badge.scheduled { background: rgba(120, 160, 255, 0.18); color: #a8c3ff; }
-      .badge.starting { background: rgba(255, 197, 87, 0.18); color: #ffcf6e; }
-      .badge.ended { background: rgba(255,255,255,0.08); color: #93a7bb; }
-      .badge.terminated { background: rgba(255, 86, 86, 0.18); color: #ffb3b3; }
-      .toolbar { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin-bottom: 1rem; }
-      .section-title { display: flex; justify-content: space-between; align-items: center; margin: 1.5rem 0 0.75rem; }
-      .section-title h2 { margin: 0; font-size: 1.1rem; }
-      pre { background: rgba(0,0,0,0.35); border-radius: 10px; padding: 0.9rem; overflow-x: auto; font-size: 0.82rem; max-height: 420px; }
-      dialog { background: #0d1a2b; color: #f5f7fb; border: 1px solid rgba(255,255,255,0.14); border-radius: 14px; max-width: 720px; width: 92vw; }
-      dialog::backdrop { background: rgba(0,0,0,0.6); }
-      .notice { padding: 0.7rem 0.9rem; border-radius: 10px; background: rgba(255, 197, 87, 0.14); color: #ffcf6e; margin-bottom: 1rem; }
-      .row-actions { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+      /* Operations console; design system in /theme.css. Denser than the
+         guest-facing pages -- it is a monitoring tool -- but same language. */
+      .shell { max-width: 1240px; margin: 0 auto; padding: 1.5rem 1.25rem 3.5rem; }
+
+      /* Top bar: brand mark, then the pill nav, then identity on the right. */
+      .topbar {
+        display: flex; align-items: center; gap: .8rem; flex-wrap: wrap;
+        background: var(--card); border-radius: var(--radius-pill);
+        padding: .5rem .6rem .5rem .55rem; margin-bottom: 1.4rem;
+        box-shadow: var(--shadow-xs);
+      }
+      .topbar .toolbar { margin-left: auto; margin-bottom: 0; }
+      .topbar input { width: 190px; }
+
+      .greet { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
+      .greet h1 { font-size: 1.85rem; }
+      .greet h1 span { color: var(--violet); }
+      .greet .sub { color: var(--ink-2); font-size: .88rem; margin-top: .2rem; }
+      .greet .spacer { flex: 1; }
+
+      /* --- stat tiles: pastel, colour by kind of metric --- */
+      .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .7rem; margin-bottom: 1.5rem; }
+      .stat {
+        border-radius: var(--radius); padding: .95rem 1.05rem 1.05rem;
+        background: var(--tile-lav); color: var(--ink-on-lav);
+        min-height: 100px; display: flex; flex-direction: column;
+      }
+      .stat span { font-size: .77rem; font-weight: 620; opacity: .85; }
+      .stat strong {
+        display: block; font-size: 1.7rem; font-weight: 720; margin-top: auto;
+        letter-spacing: -.03em; font-variant-numeric: tabular-nums; line-height: 1.1;
+      }
+      .stat.live { background: var(--tile-green); color: var(--ink-on-green); }
+      .stat.viewers { background: var(--tile-blue); color: var(--ink-on-blue); }
+      .stat.scheduled { background: var(--tile-yellow); color: var(--ink-on-yellow); }
+      .stat.publishers { background: var(--tile-pink); color: var(--ink-on-pink); }
+
+      .toolbar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: 1rem; }
+      .toolbar input, .toolbar select { width: auto; }
+
+      .section-title { display: flex; justify-content: space-between; align-items: center; margin: 1.7rem 0 .8rem; }
+
+      /* --- tables --- */
       .table-wrap { overflow-x: auto; }
+      table { width: 100%; border-collapse: collapse; font-size: .89rem; }
+      th {
+        text-align: left; color: var(--ink-3); font-weight: 650; font-size: .69rem;
+        text-transform: uppercase; letter-spacing: .08em;
+        padding: .55rem .7rem; border-bottom: 1px solid var(--line); white-space: nowrap;
+      }
+      td { padding: .72rem .7rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
+      tbody tr { transition: background .15s var(--ease); }
+      tbody tr:hover { background: #faf9ff; }
+      tbody tr:last-child td { border-bottom: none; }
+      td.num { font-variant-numeric: tabular-nums; }
+
+      .row-actions { display: flex; gap: .3rem; flex-wrap: wrap; }
+      .row-actions button { padding: .38rem .62rem; font-size: .78rem; }
+      .row-actions a { text-decoration: none; }
+
+      pre {
+        background: #f7f6fd; border: 1px solid var(--line);
+        border-radius: var(--radius); padding: 1rem;
+        overflow: auto; font-size: .79rem; max-height: 440px;
+        font-family: var(--font-mono); color: var(--ink-2); line-height: 1.55;
+      }
+
+      dialog {
+        background: var(--card); color: var(--ink); border: none;
+        border-radius: var(--radius-xl); max-width: 780px; width: 92vw; padding: 0;
+        box-shadow: var(--shadow-lg);
+      }
+      dialog::backdrop { background: rgba(20,20,45,.35); backdrop-filter: blur(3px); }
+
+      .notice {
+        padding: .8rem 1.1rem; border-radius: var(--radius);
+        background: var(--tile-yellow); color: var(--ink-on-yellow);
+        margin-bottom: 1rem; font-size: .89rem; font-weight: 550;
+      }
     </style>
   </head>
   <body>
     <div class="shell">
-      <header>
-        <div>
-          <h1>Vivent Operations</h1>
-          <p class="muted">Live event monitoring, ingest control, and post-event reporting.</p>
+      <div class="topbar">
+        <div class="brandmark">V</div>
+        <div class="pillnav">
+          <button class="active">Overview</button>
+          <a href="/app.html"><button>Host app</button></a>
+          <a href="/watch.html"><button>Viewer</button></a>
         </div>
         <div class="toolbar">
           <input id="adminToken" type="password" placeholder="Admin token" autocomplete="off" />
-          <button class="primary" id="connectBtn">Connect</button>
-          <a href="/watch.html"><button>Viewer page</button></a>
+          <button class="dark" id="connectBtn">Connect</button>
         </div>
-      </header>
+      </div>
+
+      <div class="greet">
+        <div>
+          <h1>Vivent <span>Operations</span></h1>
+          <div class="sub">Live event monitoring, ingest control, and post-event reporting.</div>
+        </div>
+        <div class="spacer"></div>
+        <button class="primary" id="refreshTopBtn">Refresh now</button>
+      </div>
 
       <div id="notice" class="notice" hidden></div>
 
       <div class="stats">
         <div class="stat live"><span>Live now</span><strong id="statLive">—</strong></div>
-        <div class="stat"><span>Concurrent viewers</span><strong id="statViewers">—</strong></div>
-        <div class="stat"><span>Scheduled</span><strong id="statScheduled">—</strong></div>
+        <div class="stat viewers"><span>Concurrent viewers</span><strong id="statViewers">—</strong></div>
+        <div class="stat scheduled"><span>Scheduled</span><strong id="statScheduled">—</strong></div>
         <div class="stat"><span>Total events</span><strong id="statTotal">—</strong></div>
-        <div class="stat"><span>Publishers</span><strong id="statPublishers">—</strong></div>
+        <div class="stat publishers"><span>Publishers</span><strong id="statPublishers">—</strong></div>
       </div>
 
       <div class="panel">
         <div class="toolbar" style="margin-bottom: 0.75rem;">
-          <strong style="margin-right:auto;">Events</strong>
+          <h2 style="margin-right:auto;font-size:1rem;">Events</h2>
           <select id="stateFilter">
             <option value="">All states</option>
             <option value="live">Live</option>
@@ -89,10 +142,10 @@
             <thead>
               <tr>
                 <th>Event ID</th><th>Title</th><th>Host</th><th>State</th>
-                <th>Viewers</th><th>Peak</th><th>Started</th><th>Actions</th>
+                <th>Cameras</th><th>Viewers</th><th>Peak</th><th>Started</th><th>Actions</th>
               </tr>
             </thead>
-            <tbody id="eventRows"><tr><td colspan="8" class="muted">Connect with an admin token to load events.</td></tr></tbody>
+            <tbody id="eventRows"><tr><td colspan="9" class="muted">Connect with an admin token to load events.</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -169,7 +222,7 @@
         const rows = el('eventRows');
 
         if (!data.events.length) {
-          rows.innerHTML = '<tr><td colspan="8" class="muted">No events yet.</td></tr>';
+          rows.innerHTML = '<tr><td colspan="9" class="muted">No events yet.</td></tr>';
           return;
         }
 
@@ -179,8 +232,11 @@
             <td>${escapeHtml(event.title)}</td>
             <td>${escapeHtml(event.hostName)}</td>
             <td><span class="badge ${escapeHtml(event.terminated ? 'terminated' : event.state)}">${escapeHtml(event.terminated ? 'terminated' : event.state)}</span></td>
-            <td>${event.viewers}</td>
-            <td>${event.peakViewers}</td>
+            <td class="num">${event.liveSources
+              ? `<span style="color:var(--mint)">●</span> ${event.liveSources}/${event.sources}`
+              : `<span class="faint">${event.sources || 0}</span>`}</td>
+            <td class="num">${event.viewers}</td>
+            <td class="num">${event.peakViewers}</td>
             <td class="muted">${time(event.startedAt)}</td>
             <td class="row-actions">
               <button data-report="${escapeHtml(event.eventId)}">Report</button>

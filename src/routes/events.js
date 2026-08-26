@@ -33,7 +33,9 @@ function publicEvent(row) {
     state: row.state,
     createdAt: row.created_at,
     startedAt: row.started_at,
-    endedAt: row.ended_at
+    endedAt: row.ended_at,
+    recordingEnabled: row.recording_enabled,
+    retentionDays: row.retention_days
   };
 }
 
@@ -48,7 +50,7 @@ async function findEvent(eventId) {
 // starts. The returned Event ID is what guests receive and later paste into
 // the event search box.
 router.post('/', requirePublisher, eventCreateLimiter, asyncHandler(async (req, res) => {
-  const { title, hostName, description, scheduledFor } = req.body || {};
+  const { title, hostName, description, scheduledFor, recordingEnabled, retentionDays } = req.body || {};
 
   const titleCheck = cleanString(title, { fieldName: 'title', max: SHORT_MAX });
   if (titleCheck.error) {
@@ -72,6 +74,15 @@ router.post('/', requirePublisher, eventCreateLimiter, asyncHandler(async (req, 
     }
   }
 
+  // Recording settings: boolean enabled flag and retention window in days.
+  const recording_ = typeof recordingEnabled === 'boolean' ? recordingEnabled : true;
+  if (retentionDays !== undefined && retentionDays !== null) {
+    if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 365) {
+      return res.status(400).json({ error: 'retentionDays must be an integer between 1 and 365' });
+    }
+  }
+  const retention_ = retentionDays ? Math.min(Math.max(retentionDays, 1), 365) : 7;
+
   const title_ = titleCheck.value;
   const hostName_ = hostNameCheck.value;
   const description_ = descriptionCheck.value || '';
@@ -86,8 +97,8 @@ router.post('/', requirePublisher, eventCreateLimiter, asyncHandler(async (req, 
     try {
       const { rows } = await db.query(
         `INSERT INTO events
-           (event_id, event_uuid, publisher_id, title, host_name, description, scheduled_for, stream_key)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+           (event_id, event_uuid, publisher_id, title, host_name, description, scheduled_for, stream_key, recording_enabled, retention_days)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          RETURNING *`,
         [
           eventId,
@@ -97,7 +108,9 @@ router.post('/', requirePublisher, eventCreateLimiter, asyncHandler(async (req, 
           hostName_,
           description_,
           scheduledFor || null,
-          streamKey
+          streamKey,
+          recording_,
+          retention_
         ]
       );
 

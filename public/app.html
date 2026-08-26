@@ -6,99 +6,181 @@
     <title>Vivent</title>
     <meta name="description" content="Create invitations, go live from your camera, and join celebrations." />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <meta name="theme-color" content="#07111f" />
+    <meta name="theme-color" content="#14141c" />
     <link rel="icon" href="/icons/icon-192.png" />
     <link rel="apple-touch-icon" href="/icons/icon-192.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Vivent" />
+    <link rel="stylesheet" href="/theme.css" />
     <style>
-      :root { color-scheme: dark; font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif; }
-      * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-      html, body { height: 100%; }
-      body {
-        margin: 0; background: linear-gradient(160deg, #07111f 0%, #0f2035 100%); color: #f5f7fb;
-        overscroll-behavior-y: none;
-      }
-      button, input, textarea, select { font: inherit; color: inherit; }
-      input, textarea { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.16); border-radius: 10px; padding: 0.7rem 0.8rem; width: 100%; }
-      label { display: grid; gap: 0.35rem; font-size: 0.88rem; color: #cfdbe8; margin-bottom: 0.9rem; }
-      button { border: 1px solid rgba(255,255,255,0.16); border-radius: 10px; padding: 0.7rem 1rem; background: rgba(255,255,255,0.08); cursor: pointer; font-weight: 600; }
-      button.primary { background: linear-gradient(135deg, #4f8cff, #2ac6ff); border-color: transparent; color: white; }
-      button.danger { background: rgba(255,86,86,0.16); border-color: rgba(255,86,86,0.4); color: #ffb3b3; }
-      button.ghost { background: transparent; }
-      button:disabled { opacity: 0.5; cursor: not-allowed; }
-      button.block { width: 100%; }
+      /* Mobile app specifics: a black header block over a light scrolling
+         body, per the bright direction. Shared tokens, cards, tiles, badges,
+         chips and chat bubbles live in /theme.css. */
 
       /* --- auth gate --- */
       #authScreen { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1.5rem; }
-      .auth-card { max-width: 380px; width: 100%; background: rgba(8,15,29,0.92); border: 1px solid rgba(255,255,255,0.11); border-radius: 16px; padding: 1.5rem; }
-      .auth-card h1 { margin: 0 0 0.3rem; font-size: 1.4rem; }
-      .auth-card p { color: #93a7bb; font-size: 0.9rem; margin: 0 0 1.2rem; }
-      .auth-error { color: #ffb3b3; font-size: 0.85rem; min-height: 1.1rem; margin-top: 0.6rem; }
+      .auth-card {
+        max-width: 390px; width: 100%; background: var(--card);
+        border-radius: var(--radius-xl); padding: 2rem 1.7rem;
+        box-shadow: var(--shadow-lg);
+        animation: rise .45s var(--ease) both;
+      }
+      @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+      .auth-card .mark {
+        width: 46px; height: 46px; border-radius: 14px; display: grid; place-content: center;
+        background: var(--violet); color: #fff; font-size: 1.3rem; font-weight: 800;
+        margin-bottom: 1.15rem;
+      }
+      .auth-card h1 { font-size: 1.45rem; margin-bottom: .35rem; }
+      .auth-card > p { color: var(--ink-2); font-size: .9rem; margin: 0 0 1.4rem; line-height: 1.5; }
+      .auth-error { color: var(--red); font-size: .85rem; min-height: 1.15rem; margin-top: .6rem; }
 
       /* --- app shell --- */
-      #appShell { min-height: 100vh; display: flex; flex-direction: column; padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
-      header.topbar {
-        display: flex; align-items: center; gap: 0.6rem; padding: calc(0.9rem + env(safe-area-inset-top)) 1rem 0.9rem;
-        position: sticky; top: 0; background: rgba(7,17,31,0.92); backdrop-filter: blur(10px); z-index: 5;
-        border-bottom: 1px solid rgba(255,255,255,0.08);
-      }
-      header.topbar h1 { font-size: 1.1rem; margin: 0; flex: 1; }
-      header.topbar button.icon { background: transparent; border: none; font-size: 1.3rem; padding: 0.2rem 0.5rem; }
-      main { flex: 1; padding: 1rem; max-width: 640px; margin: 0 auto; width: 100%; }
-      .screen { display: none; }
-      .screen.active { display: block; }
+      #appShell { min-height: 100vh; display: flex; flex-direction: column; padding-bottom: calc(74px + env(safe-area-inset-bottom)); }
 
+      /* The black header block: identity and navigation sit on dark, all
+         content below sits on light. */
+      header.topbar {
+        display: flex; align-items: center; gap: .5rem;
+        background: var(--ink); color: #fff;
+        padding: calc(1rem + env(safe-area-inset-top)) 1.15rem 1.05rem;
+        border-radius: 0 0 22px 22px;
+        position: sticky; top: 0; z-index: 5;
+      }
+      header.topbar h1 { font-size: 1.15rem; margin: 0; flex: 1; color: #fff; font-weight: 700; }
+      header.topbar button.icon {
+        background: rgba(255,255,255,.12); border: none; color: #fff;
+        font-size: 1.05rem; padding: .35rem .6rem; border-radius: var(--radius-pill);
+      }
+      header.topbar button.icon:hover { background: rgba(255,255,255,.2); transform: none; }
+      /* Live count pill in the header, filled yellow like the reference. */
+      header.topbar .live-count {
+        background: var(--yellow); color: var(--ink);
+        font-size: .72rem; font-weight: 700; padding: .26rem .6rem;
+        border-radius: var(--radius-pill); display: none; align-items: center; gap: .3rem;
+      }
+      header.topbar .live-count.on { display: inline-flex; }
+      header.topbar .live-count::before {
+        content: ''; width: 5px; height: 5px; border-radius: 50%;
+        background: var(--ink); animation: pulse 1.6s infinite;
+      }
+
+      main { flex: 1; padding: 1.15rem 1.15rem 1.5rem; max-width: 660px; margin: 0 auto; width: 100%; }
+      .screen { display: none; }
+      .screen.active { display: block; animation: fade .28s var(--ease) both; }
+      @keyframes fade { from { opacity: 0; transform: translateY(4px); } }
+
+      /* --- bottom tab bar --- */
       nav.tabbar {
-        position: fixed; bottom: 0; left: 0; right: 0; display: flex; background: rgba(7,17,31,0.96);
-        backdrop-filter: blur(10px); border-top: 1px solid rgba(255,255,255,0.1);
-        padding-bottom: env(safe-area-inset-bottom); z-index: 6;
+        position: fixed; bottom: 0; left: 0; right: 0; display: flex; z-index: 6;
+        background: rgba(255,255,255,.92);
+        backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+        border-top: 1px solid var(--line);
+        padding-bottom: env(safe-area-inset-bottom);
       }
       nav.tabbar button {
-        flex: 1; background: none; border: none; border-radius: 0; padding: 0.7rem 0.4rem 0.6rem;
-        display: flex; flex-direction: column; align-items: center; gap: 0.2rem; color: #93a7bb; font-weight: 500; font-size: 0.72rem;
+        flex: 1; background: none; border: none; border-radius: 0; box-shadow: none;
+        padding: .68rem .4rem .6rem; display: flex; flex-direction: column; align-items: center;
+        gap: .2rem; color: var(--ink-3); font-weight: 560; font-size: .69rem;
+        transition: color .2s var(--ease);
       }
-      nav.tabbar button .glyph { font-size: 1.25rem; }
-      nav.tabbar button.active { color: #6fb4ff; }
+      nav.tabbar button:hover { background: none; transform: none; color: var(--ink-2); }
+      nav.tabbar button .glyph { font-size: 1.15rem; transition: transform .22s var(--ease); }
+      nav.tabbar button.active { color: var(--violet); }
+      nav.tabbar button.active .glyph { transform: translateY(-1px) scale(1.06); }
 
-      .panel { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.09); border-radius: 14px; padding: 1rem; margin-bottom: 0.9rem; }
-      .muted { color: #93a7bb; margin: 0; }
-      code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #9fd8ff; word-break: break-all; }
+      /* --- events list --- */
+      .event-card {
+        display: flex; justify-content: space-between; align-items: center; gap: .8rem;
+        padding: 1rem 1.1rem; border-radius: var(--radius-lg);
+        background: var(--card); border: 1px solid var(--line);
+        box-shadow: var(--shadow-xs); margin-bottom: .7rem; cursor: pointer;
+        transition: transform .16s var(--ease), box-shadow .2s var(--ease);
+      }
+      .event-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-sm); }
+      .event-card:active { transform: translateY(0); }
+      .event-card strong { display: block; font-weight: 650; margin-bottom: .2rem; }
 
-      .event-card { display: flex; justify-content: space-between; align-items: center; gap: 0.7rem; padding: 0.9rem; border-radius: 13px; background: rgba(255,255,255,0.05); margin-bottom: 0.6rem; cursor: pointer; }
-      .event-card:active { background: rgba(255,255,255,0.09); }
-      .event-card strong { display: block; }
-      .badge { display: inline-block; padding: 0.18rem 0.55rem; border-radius: 999px; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; background: rgba(255,255,255,0.1); }
-      .badge.live { background: rgba(87,227,155,0.18); color: #57e39b; }
-      .badge.scheduled { background: rgba(120,160,255,0.18); color: #a8c3ff; }
-      .badge.starting { background: rgba(255,197,87,0.18); color: #ffcf6e; }
-      .badge.ended { background: rgba(255,255,255,0.08); color: #93a7bb; }
-      .badge.terminated { background: rgba(255,86,86,0.18); color: #ffb3b3; }
-      .empty-state { text-align: center; padding: 2.5rem 1rem; color: #93a7bb; }
+      /* --- detail --- */
+      .id-chip {
+        display: flex; align-items: center; justify-content: space-between; gap: .6rem;
+        background: #f5f4fc; border-radius: var(--radius); padding: .7rem .9rem; margin: .9rem 0;
+      }
+      .share-row { display: flex; gap: .55rem; flex-wrap: wrap; margin-top: .85rem; }
 
-      /* --- detail / go live --- */
-      .id-chip { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; background: rgba(0,0,0,0.3); border-radius: 11px; padding: 0.7rem 0.9rem; margin: 0.8rem 0; }
-      .share-row { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-top: 0.8rem; }
-      .cam-wrap { position: relative; border-radius: 14px; overflow: hidden; background: #000; aspect-ratio: 9/16; max-height: 62vh; margin: 0 auto 0.9rem; }
+      .cam-wrap {
+        position: relative; border-radius: var(--radius-lg); overflow: hidden; background: #111;
+        aspect-ratio: 9/16; max-height: 58vh; margin: 0 auto .9rem;
+        box-shadow: var(--shadow-md);
+      }
       video.cam { width: 100%; height: 100%; object-fit: cover; display: block; }
-      .live-pill { position: absolute; top: 0.7rem; left: 0.7rem; background: rgba(255,60,60,0.92); color: white; font-weight: 800; font-size: 0.72rem; letter-spacing: 0.05em; padding: 0.25rem 0.6rem; border-radius: 999px; display: flex; align-items: center; gap: 0.35rem; }
-      .live-pill .dot { width: 7px; height: 7px; border-radius: 50%; background: white; animation: pulse 1.4s infinite; }
-      @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }
-      .viewer-pill { position: absolute; top: 0.7rem; right: 0.7rem; background: rgba(0,0,0,0.55); color: white; font-size: 0.78rem; padding: 0.25rem 0.6rem; border-radius: 999px; }
-      .cam-controls { position: absolute; bottom: 0.7rem; right: 0.7rem; display: flex; gap: 0.5rem; }
-      .cam-controls button { padding: 0.5rem 0.6rem; background: rgba(0,0,0,0.5); border-color: rgba(255,255,255,0.2); }
-      .status-line { min-height: 1.2rem; font-size: 0.85rem; color: #ffcf6e; margin-top: 0.5rem; }
+      .live-pill {
+        position: absolute; top: .75rem; left: .75rem;
+        background: var(--ink); color: #fff; font-weight: 700; font-size: .68rem;
+        letter-spacing: .05em; padding: .3rem .7rem; border-radius: var(--radius-pill);
+        display: flex; align-items: center; gap: .35rem;
+      }
+      .live-pill .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--yellow); animation: pulse 1.4s infinite; }
+      .viewer-pill {
+        position: absolute; top: .75rem; right: .75rem;
+        background: rgba(255,255,255,.94); color: var(--ink);
+        font-size: .73rem; font-weight: 650; padding: .3rem .7rem; border-radius: var(--radius-pill);
+      }
+      .cam-controls { position: absolute; bottom: .75rem; right: .75rem; display: flex; gap: .5rem; }
+      .cam-controls button { padding: .5rem .65rem; background: rgba(255,255,255,.94); border-color: transparent; }
+      .status-line { min-height: 1.2rem; font-size: .83rem; color: var(--ink-2); margin-top: .55rem; }
+
+      /* --- detail sub-tabs: pill nav --- */
+      .subtabs {
+        display: flex; gap: .35rem; overflow-x: auto; margin: 1rem 0; padding-bottom: 2px;
+        -webkit-overflow-scrolling: touch; scrollbar-width: none;
+      }
+      .subtabs::-webkit-scrollbar { display: none; }
+      .subtabs button {
+        flex: 0 0 auto; padding: .48rem .95rem; border-radius: var(--radius-pill);
+        font-size: .85rem; font-weight: 600; color: var(--ink-2);
+        background: transparent; border-color: transparent;
+      }
+      .subtabs button:hover { background: rgba(20,20,45,.05); transform: none; }
+      .subtabs button.active { background: var(--ink); color: #fff; }
+
+      .pane { display: none; }
+      .pane.active { display: block; animation: fade .26s var(--ease) both; }
+
+      .inline-form { display: flex; gap: .5rem; margin-bottom: 1rem; }
+      .inline-form input, .inline-form select { flex: 1; margin: 0; }
+      .inline-form select { flex: 0 0 auto; width: auto; min-width: 138px; }
+      .inline-form button { flex-shrink: 0; }
+
+      /* Live/idle indicator for a camera feed. */
+      .feed-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; background: var(--line-strong); }
+      .feed-dot.live { background: var(--violet); box-shadow: 0 0 0 3px rgba(91,59,232,.16); animation: pulse 1.8s infinite; }
+
+      /* --- chat --- */
+      #chatLog { max-height: 46vh; display: flex; flex-direction: column; gap: .5rem; margin-bottom: .9rem; padding-right: .2rem; }
+      .composer { display: flex; gap: .5rem; }
+      .composer input { flex: 1; margin: 0; }
+
+      .token-reveal {
+        background: var(--tile-yellow); border-radius: var(--radius);
+        padding: .95rem 1rem; margin-bottom: .95rem; color: var(--ink-on-yellow);
+      }
+      .token-reveal code {
+        display: block; margin: .5rem 0 .7rem; font-size: .78rem;
+        background: rgba(255,255,255,.65); color: var(--ink); padding: .55rem .7rem; border-radius: 9px;
+      }
 
       /* --- join --- */
-      .search-row { display: flex; gap: 0.6rem; margin-bottom: 0.9rem; }
-      .search-row input { flex: 1; letter-spacing: 0.03em; }
-      video#playerEl { width: 100%; border-radius: 12px; background: #000; aspect-ratio: 16/9; display: block; }
+      .search-row { display: flex; gap: .55rem; margin-bottom: 1rem; }
+      .search-row input { flex: 1; letter-spacing: .03em; }
+      video#playerEl { width: 100%; border-radius: var(--radius-lg); background: #111; aspect-ratio: 16/9; display: block; box-shadow: var(--shadow-md); }
     </style>
   </head>
   <body>
     <div id="authScreen">
       <div class="auth-card">
+        <div class="mark">✦</div>
         <h1>Vivent</h1>
         <p>Sign in with your host provisioning key to create and run celebrations.</p>
         <label>Provisioning key
@@ -113,6 +195,7 @@
       <header class="topbar">
         <button class="icon" id="backBtn" hidden aria-label="Back">←</button>
         <h1 id="topTitle">Events</h1>
+        <span class="live-count" id="liveCount"></span>
         <button class="icon" id="signOutBtn" aria-label="Sign out">⋯</button>
       </header>
 
@@ -183,18 +266,72 @@
             </div>
           </div>
 
-          <div class="panel" id="goLivePanel">
-            <div class="cam-wrap">
-              <video id="camPreview" class="cam" autoplay muted playsinline></video>
-              <div class="live-pill" id="livePill" hidden><span class="dot"></span>LIVE</div>
-              <div class="viewer-pill" id="viewerPill" hidden>0 watching</div>
-              <div class="cam-controls">
-                <button id="flipCamBtn" title="Flip camera">🔄</button>
+          <div class="subtabs" id="detailTabs">
+            <button data-pane="live" class="active">Live</button>
+            <button data-pane="guests">Guests</button>
+            <button data-pane="chat">Chat</button>
+            <button data-pane="cameras">Cameras</button>
+            <button data-pane="team">Team</button>
+          </div>
+
+          <div class="pane active" id="livePane">
+            <div class="panel" id="goLivePanel">
+              <div class="cam-wrap">
+                <video id="camPreview" class="cam" autoplay muted playsinline></video>
+                <div class="live-pill" id="livePill" hidden><span class="dot"></span>LIVE</div>
+                <div class="viewer-pill" id="viewerPill" hidden>0 watching</div>
+                <div class="cam-controls">
+                  <button id="flipCamBtn" title="Flip camera">🔄</button>
+                </div>
               </div>
+              <button class="primary block" id="goLiveBtn">Start Event</button>
+              <button class="danger block" id="endEventBtn" hidden>End Event</button>
+              <div class="status-line" id="liveStatus"></div>
             </div>
-            <button class="primary block" id="goLiveBtn">Start Event</button>
-            <button class="danger block" id="endEventBtn" hidden>End Event</button>
-            <div class="status-line" id="liveStatus"></div>
+          </div>
+
+          <!-- Guest list & RSVP -->
+          <div class="pane" id="guestsPane">
+            <div class="chips" id="rsvpSummary" style="display:block;"></div>
+            <div class="inline-form">
+              <input id="guestName" placeholder="Guest name" maxlength="200" />
+              <button class="primary" id="addGuestBtn">Invite</button>
+            </div>
+            <div id="guestList"><p class="muted">Loading…</p></div>
+          </div>
+
+          <!-- Event chat -->
+          <div class="pane" id="chatPane">
+            <div id="chatLog" class="scroll-y"><p class="muted">Loading…</p></div>
+            <div class="composer">
+              <input id="chatInput" placeholder="Message your guests…" maxlength="1000" />
+              <button class="primary" id="chatSendBtn">Send</button>
+            </div>
+          </div>
+
+          <!-- Camera feeds -->
+          <div class="pane" id="camerasPane">
+            <div class="inline-form">
+              <input id="cameraLabel" placeholder="Stage, Bride, Entrance…" maxlength="200" />
+              <button class="primary" id="addCameraBtn">Add feed</button>
+            </div>
+            <div id="cameraList"><p class="muted">Loading…</p></div>
+          </div>
+
+          <!-- Delegated access -->
+          <div class="pane" id="teamPane">
+            <div id="tokenReveal"></div>
+            <div class="inline-form">
+              <input id="accessLabel" placeholder="Who is this? e.g. Ravi" maxlength="200" />
+              <select id="accessRole">
+                <option value="operator">Cameraman</option>
+                <option value="co_host">Co-host</option>
+                <option value="moderator">Moderator</option>
+                <option value="photographer">Photographer</option>
+              </select>
+              <button class="primary" id="addAccessBtn">Grant</button>
+            </div>
+            <div id="accessList"><p class="muted">Loading…</p></div>
           </div>
         </section>
       </main>
@@ -318,8 +455,16 @@
         const list = el('eventsList');
         try {
           const data = await api('/api/v1/events/mine');
+
+          // Total live audience across the host's events, mirrored into the
+          // header pill so it is visible from any tab.
+          const watching = data.events.reduce((sum, event) => sum + (event.viewers || 0), 0);
+          const counter = el('liveCount');
+          counter.textContent = `Live ${watching}`;
+          counter.classList.toggle('on', data.events.some((event) => event.state === 'live'));
+
           if (!data.events.length) {
-            list.innerHTML = '<div class="empty-state">No invitations yet.<br />Tap Create to start one.</div>';
+            list.innerHTML = '<div class="empty-state"><span class="icon">🎉</span>No invitations yet.<br />Tap Create to start one.</div>';
             return;
           }
           list.innerHTML = data.events.map((event) => `
@@ -392,6 +537,7 @@
           return;
         }
         renderDetail(detailEvent);
+        showPane('live');
         startDetailPolling(eventId);
       }
 
@@ -427,7 +573,344 @@
 
       function stopLivePolling() {
         if (detailPoller) { clearInterval(detailPoller); detailPoller = null; }
+        stopChatPolling();
       }
+
+      // --- event detail sub-tabs ---------------------------------------------
+      // Each pane loads on demand rather than up front: opening an event
+      // should not fire five requests when the host only wanted to go live.
+      let activePane = 'live';
+
+      function showPane(pane) {
+        activePane = pane;
+        document.querySelectorAll('#detailTabs button').forEach((b) =>
+          b.classList.toggle('active', b.dataset.pane === pane));
+        document.querySelectorAll('#detailScreen .pane').forEach((p) => p.classList.remove('active'));
+        el(`${pane}Pane`).classList.add('active');
+
+        if (pane !== 'chat') stopChatPolling();
+        if (pane === 'guests') loadGuests();
+        if (pane === 'chat') openChat();
+        if (pane === 'cameras') loadCameras();
+        if (pane === 'team') loadAccess();
+      }
+
+      document.querySelectorAll('#detailTabs button').forEach((btn) => {
+        btn.addEventListener('click', () => showPane(btn.dataset.pane));
+      });
+
+      const currentEventId = () => detailEvent && detailEvent.eventId;
+
+      // --- Guests & RSVP ------------------------------------------------------
+      const RSVP_ORDER = ['yes', 'maybe', 'pending', 'no'];
+
+      async function loadGuests() {
+        const list = el('guestList');
+        try {
+          const data = await api(`/api/v1/events/${currentEventId()}/guests`);
+
+          // Lead with the two numbers a host actually watches, then the
+          // per-status breakdown underneath.
+          el('rsvpSummary').innerHTML = `
+            <div class="tiles" style="width:100%;margin-bottom:.85rem;">
+              <div class="tile green"><span class="k">Attending</span>
+                <span class="v">${data.attendeeSummary.yes || 0}</span>
+                <span class="s">across ${data.summary.yes || 0} replies</span></div>
+              <div class="tile blue"><span class="k">Invited</span>
+                <span class="v">${data.count}</span>
+                <span class="s">${data.summary.pending || 0} yet to reply</span></div>
+            </div>` +
+            `<div style="display:flex;gap:.4rem;flex-wrap:wrap;">` +
+            RSVP_ORDER.map((status) =>
+              `<span class="chip ${status}">${status}: ${data.summary[status] || 0}</span>`).join('') +
+            `</div>`;
+
+          if (!data.count) {
+            list.innerHTML = '<div class="empty-state"><span class="icon">💌</span>No one invited yet.<br />Add your first guest above.</div>';
+            return;
+          }
+
+          list.innerHTML = data.guests.map((guest) => `
+            <div class="row">
+              <div class="grow">
+                <strong>${escapeHtml(guest.name)}</strong>
+                <small>${escapeHtml(guest.contact || 'no contact')}${guest.partySize > 1 ? ` · party of ${guest.partySize}` : ''}</small>
+                ${guest.rsvpNote ? `<small>“${escapeHtml(guest.rsvpNote)}”</small>` : ''}
+              </div>
+              <span class="chip ${guest.rsvpStatus}">${guest.rsvpStatus}</span>
+              <div class="row-actions">
+                <button data-invite="${escapeHtml(guest.inviteToken)}" title="Copy invite link">🔗</button>
+                <button class="danger" data-remove-guest="${guest.id}" title="Remove">✕</button>
+              </div>
+            </div>`).join('');
+
+          list.querySelectorAll('[data-invite]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+              const link = `${location.origin}/rsvp.html?t=${btn.dataset.invite}`;
+              await navigator.clipboard.writeText(link).catch(() => {});
+              btn.textContent = '✓';
+              setTimeout(() => { btn.textContent = '🔗'; }, 1500);
+            });
+          });
+          list.querySelectorAll('[data-remove-guest]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+              if (!confirm('Remove this guest?')) return;
+              await api(`/api/v1/events/${currentEventId()}/guests/${btn.dataset.removeGuest}`, { method: 'DELETE' });
+              loadGuests();
+            });
+          });
+        } catch (error) {
+          list.innerHTML = `<p class="muted">${escapeHtml(error.message)}</p>`;
+        }
+      }
+
+      el('addGuestBtn').addEventListener('click', async () => {
+        const name = el('guestName').value.trim();
+        if (!name) return;
+        try {
+          await api(`/api/v1/events/${currentEventId()}/guests`, {
+            method: 'POST', body: JSON.stringify({ name })
+          });
+          el('guestName').value = '';
+          loadGuests();
+        } catch (error) { alert(error.message); }
+      });
+
+      // --- Event chat ---------------------------------------------------------
+      // The host's chat identity is the same viewerId handle guests get, kept
+      // per event so re-opening the chat resumes as the same participant.
+      let chatPoller = null;
+      let chatViewerId = null;
+      let lastMessageId = 0;
+
+      async function openChat() {
+        const eventId = currentEventId();
+        const stored = localStorage.getItem(`viventChat:${eventId}`);
+        try {
+          const participant = await api(`/api/v1/events/${eventId}/chat/join`, {
+            method: 'POST',
+            body: JSON.stringify(stored ? { viewerId: stored } : {})
+          });
+          chatViewerId = participant.viewerId;
+          localStorage.setItem(`viventChat:${eventId}`, chatViewerId);
+        } catch (error) {
+          el('chatLog').innerHTML = `<p class="muted">${escapeHtml(error.message)}</p>`;
+          return;
+        }
+
+        lastMessageId = 0;
+        el('chatLog').innerHTML = '';
+        await loadMessages(true);
+        chatPoller = setInterval(() => loadMessages(false), 3000);
+      }
+
+      function stopChatPolling() {
+        if (chatPoller) { clearInterval(chatPoller); chatPoller = null; }
+      }
+
+      async function loadMessages(replace) {
+        const log = el('chatLog');
+        try {
+          const data = await api(`/api/v1/events/${currentEventId()}/chat/messages?after=${lastMessageId}`);
+          if (replace && !data.count) {
+            log.innerHTML = '<div class="empty-state"><span class="icon">💬</span>No messages yet.<br />Say hello to your guests.</div>';
+            return;
+          }
+          if (!data.count) return;
+          if (replace) log.innerHTML = '';
+
+          const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+          log.insertAdjacentHTML('beforeend', data.messages.map((message) => `
+            <div class="msg ${message.author.role === 'host' ? 'host' : ''} ${message.pinned ? 'pinned' : ''}">
+              <div class="msg-head">
+                <strong>${escapeHtml(message.author.displayName)}</strong>
+                ${message.author.role === 'host' ? '<span class="who">host</span>' : ''}
+                <time>${new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
+              </div>
+              <div class="msg-body">${escapeHtml(message.body)}</div>
+              <div class="msg-tools">
+                <button data-pin="${message.id}" data-pinned="${message.pinned}">${message.pinned ? 'Unpin' : 'Pin'}</button>
+                <button data-del="${message.id}">Delete</button>
+              </div>
+            </div>`).join(''));
+
+          lastMessageId = data.messages[data.messages.length - 1].id;
+          if (atBottom || replace) log.scrollTop = log.scrollHeight;
+
+          log.querySelectorAll('[data-pin]').forEach((btn) => {
+            if (btn.dataset.bound) return;
+            btn.dataset.bound = '1';
+            btn.addEventListener('click', async () => {
+              await api(`/api/v1/events/${currentEventId()}/chat/messages/${btn.dataset.pin}/pin`, {
+                method: 'POST', body: JSON.stringify({ pinned: btn.dataset.pinned !== 'true' })
+              });
+              openChat();
+            });
+          });
+          log.querySelectorAll('[data-del]').forEach((btn) => {
+            if (btn.dataset.bound) return;
+            btn.dataset.bound = '1';
+            btn.addEventListener('click', async () => {
+              await api(`/api/v1/events/${currentEventId()}/chat/messages/${btn.dataset.del}`, { method: 'DELETE' });
+              openChat();
+            });
+          });
+        } catch (error) {
+          if (replace) log.innerHTML = `<p class="muted">${escapeHtml(error.message)}</p>`;
+        }
+      }
+
+      async function sendMessage() {
+        const input = el('chatInput');
+        const body = input.value.trim();
+        if (!body || !chatViewerId) return;
+        input.value = '';
+        try {
+          await api(`/api/v1/events/${currentEventId()}/chat/messages`, {
+            method: 'POST', body: JSON.stringify({ viewerId: chatViewerId, body })
+          });
+          await loadMessages(false);
+        } catch (error) { alert(error.message); }
+      }
+
+      el('chatSendBtn').addEventListener('click', sendMessage);
+      el('chatInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendMessage(); });
+
+      // --- Camera feeds -------------------------------------------------------
+      async function loadCameras() {
+        const list = el('cameraList');
+        try {
+          const data = await api(`/api/v1/events/${currentEventId()}/sources?credentials=true`);
+
+          // Each feed carries a pastel swatch so an operator can recognise it
+          // by colour at a glance while switching.
+          list.innerHTML = `
+            <div class="tiles" style="margin-bottom:1rem;">
+              <div class="tile"><span class="k">Feeds</span><span class="v">${data.count}</span><span class="s">configured</span></div>
+              <div class="tile green"><span class="k">Live now</span><span class="v">${data.liveCount}</span><span class="s">${data.liveCount ? 'event stays up while any feed is' : 'nothing publishing'}</span></div>
+            </div>` +
+            data.sources.map((source, index) => `
+            <div class="row">
+              <span class="swatch c${(index % 5) + 1}"></span>
+              <div class="grow">
+                <strong>${escapeHtml(source.label)}${source.isPrimary ? ' · primary' : ''}</strong>
+                <small><code>${escapeHtml(source.ingestName)}</code></small>
+              </div>
+              ${source.live
+                ? '<span class="badge live">live</span>'
+                : '<span class="status-text">ready</span>'}
+              <div class="row-actions">
+                <button data-copy-ingest="${escapeHtml(source.ingest.rtmp.combined)}" title="Copy RTMP URL">🔗</button>
+                <button data-rename="${source.id}" data-label="${escapeHtml(source.label)}" title="Rename">✎</button>
+                ${source.isPrimary ? '' : `<button class="danger" data-remove-cam="${source.id}" title="Retire feed">✕</button>`}
+              </div>
+            </div>`).join('');
+
+          list.querySelectorAll('[data-copy-ingest]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+              await navigator.clipboard.writeText(btn.dataset.copyIngest).catch(() => {});
+              btn.textContent = '✓';
+              setTimeout(() => { btn.textContent = '🔗'; }, 1500);
+            });
+          });
+          list.querySelectorAll('[data-rename]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+              const label = prompt('Rename this feed', btn.dataset.label);
+              if (!label) return;
+              await api(`/api/v1/events/${currentEventId()}/sources/${btn.dataset.rename}`, {
+                method: 'PATCH', body: JSON.stringify({ label })
+              });
+              loadCameras();
+            });
+          });
+          list.querySelectorAll('[data-remove-cam]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+              if (!confirm('Retire this camera? Its stream key stops working immediately.')) return;
+              await api(`/api/v1/events/${currentEventId()}/sources/${btn.dataset.removeCam}`, { method: 'DELETE' });
+              loadCameras();
+            });
+          });
+        } catch (error) {
+          list.innerHTML = `<p class="muted">${escapeHtml(error.message)}</p>`;
+        }
+      }
+
+      el('addCameraBtn').addEventListener('click', async () => {
+        const label = el('cameraLabel').value.trim();
+        if (!label) return;
+        try {
+          await api(`/api/v1/events/${currentEventId()}/sources`, {
+            method: 'POST', body: JSON.stringify({ label })
+          });
+          el('cameraLabel').value = '';
+          loadCameras();
+        } catch (error) { alert(error.message); }
+      });
+
+      // --- Team / delegated access -------------------------------------------
+      const ROLE_NAMES = {
+        operator: 'Cameraman', co_host: 'Co-host', moderator: 'Moderator', photographer: 'Photographer'
+      };
+
+      async function loadAccess() {
+        const list = el('accessList');
+        try {
+          const data = await api(`/api/v1/events/${currentEventId()}/access`);
+          const active = data.access.filter((grant) => !grant.revoked);
+          if (!active.length) {
+            list.innerHTML = '<div class="empty-state"><span class="icon">🎬</span>Nobody else has access.<br />Grant a cameraman or co-host above.</div>';
+            return;
+          }
+          list.innerHTML = active.map((grant) => `
+            <div class="row">
+              <div class="grow">
+                <strong>${escapeHtml(grant.label)}</strong>
+                <small>${ROLE_NAMES[grant.role] || grant.role} · ${grant.permissions.join(', ')}</small>
+                <small>${grant.lastUsedAt ? `last used ${new Date(grant.lastUsedAt).toLocaleString()}` : 'not used yet'}</small>
+              </div>
+              <div class="row-actions">
+                <button class="danger" data-revoke="${grant.id}">Revoke</button>
+              </div>
+            </div>`).join('');
+
+          list.querySelectorAll('[data-revoke]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+              if (!confirm('Revoke access? They lose it immediately.')) return;
+              await api(`/api/v1/events/${currentEventId()}/access/${btn.dataset.revoke}/revoke`, {
+                method: 'POST', body: JSON.stringify({})
+              });
+              loadAccess();
+            });
+          });
+        } catch (error) {
+          list.innerHTML = `<p class="muted">${escapeHtml(error.message)}</p>`;
+        }
+      }
+
+      el('addAccessBtn').addEventListener('click', async () => {
+        const label = el('accessLabel').value.trim();
+        if (!label) return;
+        try {
+          const grant = await api(`/api/v1/events/${currentEventId()}/access`, {
+            method: 'POST',
+            body: JSON.stringify({ role: el('accessRole').value, label })
+          });
+          el('accessLabel').value = '';
+          // The access token is disclosed exactly once, so surface it clearly
+          // rather than letting it scroll past in a list.
+          el('tokenReveal').innerHTML = `
+            <div class="token-reveal">
+              <strong>Access token for ${escapeHtml(grant.label)}</strong>
+              <code>${escapeHtml(grant.accessToken)}</code>
+              <button id="copyTokenBtn">Copy — shown only once</button>
+            </div>`;
+          el('copyTokenBtn').addEventListener('click', async () => {
+            await navigator.clipboard.writeText(grant.accessToken).catch(() => {});
+            el('copyTokenBtn').textContent = 'Copied';
+          });
+          loadAccess();
+        } catch (error) { alert(error.message); }
+      });
 
       el('copyIdBtn').addEventListener('click', async () => {
         await navigator.clipboard.writeText(detailEvent.eventId).catch(() => {});

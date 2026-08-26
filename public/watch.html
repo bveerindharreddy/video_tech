@@ -4,57 +4,92 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Join a Celebration</title>
+    <link rel="stylesheet" href="/theme.css" />
+    <link rel="icon" href="/icons/icon-192.png" />
     <style>
-      :root { color-scheme: dark; font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif; }
-      * { box-sizing: border-box; }
-      body { margin: 0; background: linear-gradient(160deg, #07111f 0%, #14243c 100%); color: #f5f7fb; min-height: 100vh; }
-      .shell { max-width: 940px; margin: 0 auto; padding: 1.75rem 1.15rem 3rem; }
-      h1 { margin: 0 0 0.3rem; font-size: 1.6rem; }
-      .muted { color: #93a7bb; font-size: 0.92rem; margin: 0; }
-      .panel { background: rgba(8, 15, 29, 0.92); border: 1px solid rgba(255,255,255,0.11); border-radius: 14px; padding: 1.1rem; margin-top: 1.15rem; }
-      .search { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-top: 1.1rem; }
-      input, button { border-radius: 10px; border: 1px solid rgba(255,255,255,0.16); padding: 0.75rem 0.85rem; font: inherit; }
-      input { background: rgba(255,255,255,0.06); color: white; flex: 1 1 240px; letter-spacing: 0.04em; }
-      button { background: linear-gradient(135deg, #4f8cff, #2ac6ff); color: white; border-color: transparent; font-weight: 600; cursor: pointer; }
-      button.ghost { background: rgba(255,255,255,0.1); }
-      button:disabled { opacity: 0.5; cursor: not-allowed; }
-      video { width: 100%; border-radius: 12px; background: #000; aspect-ratio: 16 / 9; display: block; }
-      .player-bar { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; margin-top: 0.8rem; }
-      .badge { display: inline-block; padding: 0.2rem 0.6rem; border-radius: 999px; font-size: 0.78rem; font-weight: 600; background: rgba(255,255,255,0.1); }
-      .badge.live { background: rgba(87,227,155,0.18); color: #57e39b; }
-      .badge.waiting { background: rgba(255,197,87,0.18); color: #ffcf6e; }
-      .badge.ended { background: rgba(255,255,255,0.08); color: #93a7bb; }
-      ul { list-style: none; padding: 0; margin: 0.9rem 0 0; display: grid; gap: 0.6rem; }
-      li { padding: 0.8rem 0.9rem; border-radius: 11px; background: rgba(255,255,255,0.05); display: flex; justify-content: space-between; gap: 0.8rem; align-items: center; flex-wrap: wrap; cursor: pointer; }
-      li:hover { background: rgba(255,255,255,0.09); }
-      code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #9fd8ff; }
-      .status { margin-top: 0.8rem; color: #ffcf6e; min-height: 1.2rem; font-size: 0.92rem; }
+      /* Viewer page specifics; design system in /theme.css. */
+      .shell { max-width: 900px; margin: 0 auto; padding: 1.6rem 1.15rem 3rem; }
+
+      .masthead {
+        background: var(--ink); color: #fff; border-radius: var(--radius-xl);
+        padding: 1.5rem 1.5rem 1.6rem; margin-bottom: 1.15rem;
+      }
+      .masthead .top { display: flex; align-items: center; gap: .65rem; margin-bottom: 1.1rem; }
+      .masthead .brandmark { background: var(--violet); }
+      .masthead .name { font-size: 1.15rem; font-weight: 700; flex: 1; }
+      .masthead h1 { font-size: 1.5rem; color: #fff; margin-bottom: .3rem; }
+      .masthead p { color: rgba(255,255,255,.62); font-size: .9rem; margin: 0 0 1.15rem; }
+      .masthead input {
+        background: rgba(255,255,255,.1); border-color: transparent; color: #fff;
+      }
+      .masthead input::placeholder { color: rgba(255,255,255,.45); }
+      .masthead input:focus { border-color: var(--violet); box-shadow: 0 0 0 3px rgba(91,59,232,.3); }
+
+      .search { display: flex; gap: .55rem; flex-wrap: wrap; }
+      .search input { flex: 1 1 220px; }
+
+      .panel { margin-top: 1.05rem; }
+
+      /* --- player --- */
+      video#player {
+        width: 100%; border-radius: var(--radius); background: #111;
+        aspect-ratio: 16/9; display: block;
+      }
+      .player-head { display: flex; justify-content: space-between; align-items: flex-start; gap: .8rem; flex-wrap: wrap; margin-bottom: .9rem; }
+      .player-head strong { font-size: 1.1rem; font-weight: 680; }
+      .player-badges { display: flex; gap: .4rem; align-items: center; flex-shrink: 0; }
+      .player-bar { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-top: .85rem; }
+      .player-bar .muted { margin-left: auto; font-size: .8rem; }
+
+      .status { margin-top: .8rem; color: var(--ink-2); min-height: 1.25rem; font-size: .88rem; text-align: center; }
+
+      /* --- results list --- */
+      ul { list-style: none; padding: 0; margin: 0; display: grid; gap: .5rem; }
+      li {
+        padding: .85rem 1rem; border-radius: var(--radius);
+        background: #f7f6fd; border: 1px solid transparent;
+        display: flex; justify-content: space-between; gap: .8rem; align-items: center;
+        flex-wrap: wrap; cursor: pointer;
+        transition: transform .16s var(--ease), background .18s var(--ease), border-color .18s var(--ease);
+      }
+      li:hover { background: #fff; border-color: var(--line-strong); transform: translateY(-2px); box-shadow: var(--shadow-xs); }
+      li.muted { cursor: default; background: transparent; }
+      li.muted:hover { transform: none; border-color: transparent; background: transparent; box-shadow: none; }
+      li strong { font-weight: 640; }
+
+      /* --- chat --- */
+      #chatLog { max-height: 42vh; display: flex; flex-direction: column; gap: .5rem; margin-top: .9rem; padding-right: .2rem; }
     </style>
   </head>
   <body>
     <div class="shell">
-      <h1>Join a Celebration</h1>
-      <p class="muted">Paste the Event ID from your invitation, or pick an event below.</p>
-
-      <div class="search">
-        <input id="query" placeholder="EV-XXXXXX-XXXXXXXX or host name" autocapitalize="characters" />
-        <button id="searchBtn">Search</button>
-        <button id="joinBtn" class="ghost">Join Celebration</button>
+      <div class="masthead">
+        <div class="top">
+          <div class="brandmark">V</div>
+          <span class="name">Vivent</span>
+        </div>
+        <h1>Join a celebration</h1>
+        <p>Paste the Event ID from your invitation, or pick an event below.</p>
+        <div class="search">
+          <input id="query" placeholder="Search events, people, memories" autocapitalize="characters" />
+          <button class="primary" id="searchBtn">Search</button>
+          <button id="joinBtn" class="dark">Join</button>
+        </div>
       </div>
       <div class="status" id="status"></div>
 
       <div class="panel" id="playerPanel" hidden>
-        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:0.8rem;flex-wrap:wrap;">
+        <div class="player-head">
           <div>
             <strong id="eventTitle">—</strong>
             <div class="muted" id="eventHost">—</div>
           </div>
-          <div>
+          <div class="player-badges">
             <span class="badge" id="stateBadge">—</span>
             <span class="badge" id="viewerBadge">0 watching</span>
           </div>
         </div>
-        <div style="margin-top:0.9rem;">
+        <div>
           <video id="player" controls playsinline autoplay muted></video>
         </div>
         <div class="player-bar">
@@ -65,8 +100,29 @@
         </div>
       </div>
 
+      <!-- The event's one continuous conversation. Deliberately kept beside
+           the player rather than over it: the vision asks for chat that stays
+           available without overwhelming the live screen. -->
+      <div class="panel" id="chatPanel" hidden>
+        <p class="eyebrow">Event chat</p>
+        <div id="chatJoin">
+          <p class="muted" style="margin:0 0 0.75rem;font-size:0.89rem;">Say hello to the host and other guests.</p>
+          <div class="search">
+            <input id="chatName" placeholder="Your name" maxlength="200" />
+            <button class="primary" id="chatJoinBtn">Join chat</button>
+          </div>
+        </div>
+        <div id="chatRoom" hidden>
+          <div id="chatLog" class="scroll-y"></div>
+          <div class="search" style="margin-top:0.8rem;">
+            <input id="chatInput" placeholder="Write a message…" maxlength="1000" />
+            <button class="primary" id="chatSendBtn">Send</button>
+          </div>
+        </div>
+      </div>
+
       <div class="panel">
-        <strong>Upcoming &amp; live events</strong>
+        <p class="eyebrow">Upcoming &amp; live</p>
         <ul id="results"><li class="muted">Searching…</li></ul>
       </div>
     </div>
@@ -142,6 +198,10 @@
         el('eventIdLabel').innerHTML = `<code>${escapeHtml(data.eventId)}</code>`;
         render(data);
 
+        // Chat opens as soon as a guest joins, not when the stream starts —
+        // the conversation runs from invitation through to after the event.
+        openChatPanel();
+
         if (data.playback) {
           attach(data.playback.hls);
           setStatus('');
@@ -187,8 +247,114 @@
         }, 5000);
       }
 
+      // --- event chat ---------------------------------------------------------
+      // A guest's chat identity is the same viewerId they already got from
+      // joining the stream, so watching and chatting are one identity rather
+      // than a second login. It is remembered per event across visits.
+      let chatPoller = null;
+      let chatViewerId = null;
+      let lastMessageId = 0;
+
+      function openChatPanel() {
+        el('chatPanel').hidden = false;
+        const remembered = localStorage.getItem(`viventChatName:${joined.eventId}`);
+        if (remembered) {
+          el('chatName').value = remembered;
+          joinChat();
+        }
+      }
+
+      async function joinChat() {
+        const displayName = el('chatName').value.trim();
+        if (!displayName) { setStatus('Enter your name to join the chat.'); return; }
+
+        try {
+          const response = await fetch(`/api/v1/events/${encodeURIComponent(joined.eventId)}/chat/join`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ displayName, viewerId: joined.viewerId })
+          });
+          const participant = await response.json();
+          if (!response.ok) throw new Error(participant.error || 'Could not join the chat.');
+
+          chatViewerId = participant.viewerId;
+          localStorage.setItem(`viventChatName:${joined.eventId}`, displayName);
+          el('chatJoin').hidden = true;
+          el('chatRoom').hidden = false;
+
+          lastMessageId = 0;
+          el('chatLog').innerHTML = '';
+          await loadMessages();
+          chatPoller = setInterval(loadMessages, 3000);
+        } catch (error) {
+          setStatus(error.message);
+        }
+      }
+
+      async function loadMessages() {
+        if (!joined) return;
+        const log = el('chatLog');
+        try {
+          const response = await fetch(
+            `/api/v1/events/${encodeURIComponent(joined.eventId)}/chat/messages?after=${lastMessageId}`
+          );
+          if (!response.ok) return;
+          const data = await response.json();
+          if (!data.count) return;
+
+          const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+          log.insertAdjacentHTML('beforeend', data.messages.map((message) => `
+            <div class="msg ${message.author.role === 'host' ? 'host' : ''} ${message.pinned ? 'pinned' : ''}">
+              <div class="msg-head">
+                <strong>${escapeHtml(message.author.displayName)}</strong>
+                ${message.author.role === 'host' ? '<span class="who">host</span>' : ''}
+                ${message.pinned ? '<span class="pin">📌 pinned</span>' : ''}
+                <time>${new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
+              </div>
+              <div class="msg-body">${escapeHtml(message.body)}</div>
+            </div>`).join(''));
+
+          lastMessageId = data.messages[data.messages.length - 1].id;
+          if (atBottom) log.scrollTop = log.scrollHeight;
+        } catch (error) { /* transient; the next tick retries */ }
+      }
+
+      async function sendMessage() {
+        const input = el('chatInput');
+        const body = input.value.trim();
+        if (!body || !chatViewerId) return;
+        input.value = '';
+        try {
+          const response = await fetch(`/api/v1/events/${encodeURIComponent(joined.eventId)}/chat/messages`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ viewerId: chatViewerId, body })
+          });
+          const data = await response.json();
+          // Muted or removed guests are told plainly rather than silently
+          // watching their message vanish.
+          if (!response.ok) { setStatus(data.error || 'Message not sent.'); return; }
+          await loadMessages();
+        } catch (error) { setStatus('Message not sent.'); }
+      }
+
+      function closeChat() {
+        if (chatPoller) { clearInterval(chatPoller); chatPoller = null; }
+        chatViewerId = null;
+        lastMessageId = 0;
+        el('chatPanel').hidden = true;
+        el('chatJoin').hidden = false;
+        el('chatRoom').hidden = true;
+        el('chatLog').innerHTML = '';
+      }
+
+      el('chatJoinBtn').addEventListener('click', joinChat);
+      el('chatSendBtn').addEventListener('click', sendMessage);
+      el('chatInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendMessage(); });
+
       async function leave() {
         if (!joined) return;
+        closeChat();
         const payload = JSON.stringify({ viewerId: joined.viewerId });
         // sendBeacon so the count still drops when the tab is closing.
         navigator.sendBeacon(
