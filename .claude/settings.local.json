@@ -6,7 +6,12 @@
       "Bash(git commit -m 'Recording feature: add PATCH /events/:id/recording to toggle settings *)",
       "Bash(git commit -m 'Recording feature: trigger SRS recording on publish *)",
       "Bash(git commit -m 'Recording feature: add retention cleanup job *)",
-      "Bash(git commit -m 'Multi-device UI: add recording settings and enhanced camera management *)"
+      "Bash(git commit -m 'Multi-device UI: add recording settings and enhanced camera management *)",
+      "Bash(DATABASE_URL=postgres://nani@localhost:5432/vivent_test npm test)",
+      "Bash(pkill -f \"node.*test\")",
+      "Bash(DATABASE_URL=postgres://nani@localhost:5432/vivent_test timeout 60 node --test test/multi-device-e2e.test.js)",
+      "Bash(DATABASE_URL=postgres://nani@localhost:5432/vivent_test node --test test/multi-device-e2e.test.js)",
+      "Bash(git commit -m 'Add comprehensive multi-device end-to-end test *)"
     ]
   }
 }
