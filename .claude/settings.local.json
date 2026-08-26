@@ -3,7 +3,8 @@
     "allow": [
       "Bash(git add *)",
       "Bash(git commit -m 'Recording feature: accept and return recordingEnabled, retentionDays in event creation *)",
-      "Bash(git commit -m 'Recording feature: add PATCH /events/:id/recording to toggle settings *)"
+      "Bash(git commit -m 'Recording feature: add PATCH /events/:id/recording to toggle settings *)",
+      "Bash(git commit -m 'Recording feature: trigger SRS recording on publish *)"
     ]
   }
 }

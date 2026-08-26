@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../db');
 const redis = require('../redis');
+const config = require('../config');
 const asyncHandler = require('../asyncHandler');
 const sources = require('../sources');
 const { normalizeStreamName } = require('../eventIds');
@@ -13,6 +14,35 @@ const deny = (res, reason) => {
   console.warn('[hooks] denied:', reason);
   return res.json({ code: 1, reason });
 };
+
+// Trigger SRS recording for a live stream. This is a fire-and-forget call
+// to the SRS HTTP API — if it fails, we log it but don't block the publish.
+async function triggerRecording(ingestName) {
+  try {
+    const url = `${config.srsApiUrl}/api/v1/stream/${encodeURIComponent(ingestName)}/record`;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
+
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'start'
+        // SRS uses file path conventions; we rely on its default naming.
+      }),
+      signal: controller.signal
+    });
+    clearTimeout(timeoutId);
+
+    if (!response.ok) {
+      console.warn(`[recording] SRS returned ${response.status} for ${ingestName}`);
+    } else {
+      console.log(`[recording] started for ${ingestName}`);
+    }
+  } catch (error) {
+    console.warn(`[recording] failed to trigger for ${ingestName}:`, error.message);
+  }
+}
 
 function paramValue(param, name) {
   const query = String(param || '').replace(/^\?/, '');
@@ -76,6 +106,13 @@ router.post('/on_publish', asyncHandler(async (req, res) => {
     ]
   );
 
+  // Fetch event and check if recording is enabled.
+  const { rows: eventRows } = await db.query(
+    'SELECT recording_enabled FROM events WHERE event_id = $1',
+    [source.event_id]
+  );
+  const recordingEnabled = eventRows[0]?.recording_enabled ?? true;
+
   await db.query(
     `UPDATE events SET state = 'live', started_at = COALESCE(started_at, NOW())
       WHERE event_id = $1`,
@@ -83,6 +120,11 @@ router.post('/on_publish', asyncHandler(async (req, res) => {
   );
   await db.query('UPDATE event_sources SET last_live_at = NOW() WHERE id = $1', [source.id]);
   await redis.markSourceLive(source.event_id, source.id, sessionRows[0].id);
+
+  // Fire-and-forget: trigger SRS recording if enabled.
+  if (recordingEnabled) {
+    triggerRecording(source.ingest_name);
+  }
 
   console.log(
     `[hooks] ${source.event_id} feed "${source.label}" live via ${protocol} from ${body.ip || 'unknown'}`
