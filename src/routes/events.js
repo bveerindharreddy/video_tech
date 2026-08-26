@@ -381,6 +381,45 @@ router.get('/:eventId/playback', asyncHandler(async (req, res) => {
   });
 }));
 
+// Patch recording settings for an event. Only the host can change these;
+// changes take effect immediately (before the next stream starts).
+router.patch('/:eventId/recording', requireEventPermission(PERMISSIONS.MANAGE_EVENT), asyncHandler(async (req, res) => {
+  const { recordingEnabled, retentionDays } = req.body || {};
+
+  // Validate: at least one field must be present.
+  const updates = {};
+  if (recordingEnabled !== undefined) {
+    if (typeof recordingEnabled !== 'boolean') {
+      return res.status(400).json({ error: 'recordingEnabled must be a boolean' });
+    }
+    updates.recording_enabled = recordingEnabled;
+  }
+  if (retentionDays !== undefined) {
+    if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 365) {
+      return res.status(400).json({ error: 'retentionDays must be an integer between 1 and 365' });
+    }
+    updates.retention_days = retentionDays;
+  }
+
+  if (Object.keys(updates).length === 0) {
+    return res.status(400).json({ error: 'No updates provided' });
+  }
+
+  // Build dynamic UPDATE query.
+  const setClauses = Object.entries(updates).map(([k, v], i) => `${k} = $${i + 1}`).join(', ');
+  const values = Object.values(updates);
+  const { rows } = await db.query(
+    `UPDATE events SET ${setClauses} WHERE event_id = $${values.length + 1} RETURNING *`,
+    [...values, req.event.event_id]
+  );
+
+  if (!rows[0]) {
+    return res.status(404).json({ error: 'Event not found' });
+  }
+
+  return res.json(publicEvent(rows[0]));
+}));
+
 module.exports = router;
 module.exports.publicEvent = publicEvent;
 module.exports.findEvent = findEvent;
