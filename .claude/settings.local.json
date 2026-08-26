@@ -5,7 +5,8 @@
       "Bash(git commit -m 'Recording feature: accept and return recordingEnabled, retentionDays in event creation *)",
       "Bash(git commit -m 'Recording feature: add PATCH /events/:id/recording to toggle settings *)",
       "Bash(git commit -m 'Recording feature: trigger SRS recording on publish *)",
-      "Bash(git commit -m 'Recording feature: add retention cleanup job *)"
+      "Bash(git commit -m 'Recording feature: add retention cleanup job *)",
+      "Bash(git commit -m 'Multi-device UI: add recording settings and enhanced camera management *)"
     ]
   }
 }

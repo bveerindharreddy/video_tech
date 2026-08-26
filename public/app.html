@@ -287,6 +287,21 @@
               <button class="primary block" id="goLiveBtn">Start Event</button>
               <button class="danger block" id="endEventBtn" hidden>End Event</button>
               <div class="status-line" id="liveStatus"></div>
+
+              <!-- Recording settings -->
+              <div style="margin-top:1.2rem;border-top:1px solid var(--line);padding-top:1rem;">
+                <label style="display:flex;align-items:center;gap:0.6rem;margin:0;">
+                  <input type="checkbox" id="recordingToggle" style="width:auto;accent-color:var(--violet);" />
+                  <span style="font-weight:600;color:var(--ink);">Record this event</span>
+                </label>
+                <div style="font-size:0.8rem;color:var(--ink-3);margin-top:0.4rem;">
+                  <label style="display:flex;align-items:center;gap:0.4rem;margin-top:0.5rem;">
+                    <span>Keep for</span>
+                    <input id="retentionDays" type="number" min="1" max="365" style="width:60px;padding:0.4rem 0.6rem;" />
+                    <span>days</span>
+                  </label>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -558,6 +573,16 @@
         el('goLivePanel').style.display = canGoLive ? 'block' : 'none';
         el('goLiveBtn').hidden = isLive || !!pc;
         el('endEventBtn').hidden = !isLive && !pc;
+
+        // Recording settings: only editable before stream starts.
+        const recordingToggle = el('recordingToggle');
+        const retentionDays = el('retentionDays');
+        if (event.recordingEnabled !== undefined) {
+          recordingToggle.checked = event.recordingEnabled;
+          recordingToggle.disabled = isLive; // Can't change during broadcast
+          retentionDays.value = event.retentionDays || 7;
+          retentionDays.disabled = isLive;
+        }
       }
 
       async function startDetailPolling(eventId) {
@@ -928,6 +953,28 @@
           alert('Invitation copied to clipboard.');
         }
       });
+
+      // --- Recording settings -----------------------------------------------
+      async function saveRecordingSettings() {
+        if (!detailEvent) return;
+        const recordingEnabled = el('recordingToggle').checked;
+        const retentionDays = parseInt(el('retentionDays').value, 10) || 7;
+        try {
+          await api(`/api/v1/events/${detailEvent.eventId}/recording`, {
+            method: 'PATCH',
+            body: JSON.stringify({ recordingEnabled, retentionDays })
+          });
+          // Refresh event state to confirm changes took effect
+          detailEvent = await api(`/api/v1/events/${detailEvent.eventId}`);
+          renderDetail(detailEvent);
+        } catch (error) {
+          el('liveStatus').style.color = 'var(--red)';
+          el('liveStatus').textContent = `Recording settings error: ${error.message}`;
+        }
+      }
+
+      el('recordingToggle').addEventListener('change', saveRecordingSettings);
+      el('retentionDays').addEventListener('change', saveRecordingSettings);
 
       // --- WebRTC publish (Start Event) -----------------------------------
       let currentFacingMode = 'environment';
