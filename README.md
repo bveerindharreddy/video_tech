@@ -78,6 +78,7 @@ deploy.
 ## Documentation
 
 - [docs/API.md](docs/API.md) — the contract the mobile app implements
+- [sdk/flutter/vivent_sdk](sdk/flutter/vivent_sdk) — Flutter/Dart client SDK implementing that contract
 - [docs/ENCODER_PROFILES.md](docs/ENCODER_PROFILES.md) — OBS, ATEM Mini, YOLOBox, GoPro, Teradek, native mobile
 - [docs/CDN_AND_TLS.md](docs/CDN_AND_TLS.md) — Bunny pull zone, token auth, TLS, firewall rules
 - [docs/LOAD_TESTING.md](docs/LOAD_TESTING.md) — capacity testing and the pilot cutover checklist
