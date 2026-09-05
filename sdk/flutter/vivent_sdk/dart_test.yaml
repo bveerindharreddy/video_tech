@@ -1,0 +1,4 @@
+tags:
+  # Runs against a live control plane; skipped unless VIVENT_BASE_URL is
+  # supplied. See test/live_test.dart for the one-liner.
+  live:

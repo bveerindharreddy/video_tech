@@ -200,6 +200,29 @@ Every non-2xx throws `ViventApiException` with the server's `statusCode` and
 flutter test
 ```
 
-The tests run against `MockClient` with payloads copied from the server's own
-response builders, so a shape change in `src/routes/*.js` breaks them rather
-than the app.
+Runs against `MockClient` with payloads copied from the server's own response
+builders, so a shape change in `src/routes/*.js` breaks them rather than the
+app.
+
+Mocks only prove the SDK agrees with itself, so there is a second suite that
+runs the whole flow — create, start, publish, watch, chat, multi-camera,
+delegated roles, RSVP, end — against a **running control plane**:
+
+```bash
+# Postgres + Redis running, then:
+createdb vivent_sdk_live
+DATABASE_URL=postgres://$(whoami)@localhost:5432/vivent_sdk_live \
+REDIS_URL=redis://localhost:6379/9 PORT=3010 \
+BOOTSTRAP_PUBLISHER_API_KEY=live-test-publisher-key \
+BUNNY_TOKEN_KEY=live-test-cdn-key CDN_HOST=cdn.local.test \
+  node server.js &
+
+flutter test test/live_test.dart \
+  --dart-define=VIVENT_BASE_URL=http://localhost:3010 \
+  --dart-define=VIVENT_API_KEY=live-test-publisher-key
+```
+
+`BUNNY_TOKEN_KEY` matters: without it the origin serves unsigned URLs and the
+signed-URL/expiry path never runs. No media server is needed — the suite posts
+the `on_publish` hook itself, byte-for-byte what SRS sends, to flip the event
+live.

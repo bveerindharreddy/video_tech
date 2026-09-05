@@ -50,7 +50,7 @@ void main() {
     String? seenAuth;
     final client = clientFor((req) async {
       if (req.url.path == '/api/v1/auth/token') {
-        return http.Response(jsonEncode({'token': 'jwt-abc', 'publisher': {'id': 1, 'name': 'Vivent Mobile App'}}), 200);
+        return http.Response(jsonEncode({'token': 'jwt-abc', 'publisher': {'id': '1', 'name': 'Vivent Mobile App'}}), 200);
       }
       seenAuth = req.headers['Authorization'];
       return http.Response(jsonEncode(eventPayload(credentials: true)), 201);
@@ -189,7 +189,7 @@ void main() {
               ? []
               : [
                   {
-                    'id': batch,
+                    'id': '$batch',
                     'body': 'message $batch',
                     'pinned': false,
                     'createdAt': '2026-09-01T10:00:00.000Z',
@@ -219,7 +219,7 @@ void main() {
     final client = clientFor((_) async => http.Response(
           jsonEncode({
             'guests': [
-              {'id': 1, 'name': 'Ravi', 'contact': null, 'partySize': 2, 'rsvpStatus': 'yes', 'rsvpNote': null}
+              {'id': '1', 'name': 'Ravi', 'contact': null, 'partySize': 2, 'rsvpStatus': 'yes', 'rsvpNote': null}
             ],
             'count': 1,
             'summary': {'pending': 0, 'yes': 1, 'no': 0, 'maybe': 0},
@@ -239,7 +239,7 @@ void main() {
       expect(jsonDecode(req.body)['role'], 'co_host');
       return http.Response(
         jsonEncode({
-          'id': 7,
+          'id': '7',
           'role': 'co_host',
           'label': 'Ravi',
           'permissions': ['manage_stream', 'manage_chat', 'manage_guests', 'contribute_media'],
