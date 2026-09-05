@@ -168,6 +168,12 @@ class ViventViewerSession extends ChangeNotifier {
       }
       _error = e;
       _set(ViventViewerStatus.error);
+    } catch (e) {
+      // A refresh that fails on the network must not strand the session with
+      // a token that is about to expire — retry on the poll cadence.
+      _error = e;
+      _set(ViventViewerStatus.error);
+      _refresh = Timer(pollInterval, _refreshPlayback);
     }
   }
 

@@ -1,0 +1,4 @@
+.dart_tool/
+build/
+# A library package pins nothing: apps resolve their own versions.
+pubspec.lock
