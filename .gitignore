@@ -1,21 +1,18 @@
-# macOS
 .DS_Store
-
-# Editor files
 .vscode/
 .idea/
-
-# Logs
 *.log
-
-# Environment files
 .env
 .env.*
 !.env.example
-
-# Node / frontend artifacts
 node_modules/
+web/node_modules/
+web/dist/
 .next/
 out/
 dist/
-build/
+.dart_tool/
+.flutter-plugins-dependencies
+**/build/
+**/.gradle/
+android/local.properties

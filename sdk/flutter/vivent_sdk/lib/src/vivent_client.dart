@@ -26,6 +26,8 @@ import 'viewer_session.dart';
 /// await session.start();
 /// ```
 class ViventClient {
+  /// Normalized control-plane origin, useful for building guest web links.
+  final String baseUrl;
   final ViventHttpClient _http;
 
   late final AuthService auth = AuthService(_http);
@@ -36,8 +38,13 @@ class ViventClient {
   /// [baseUrl] is the control plane's origin without a trailing slash —
   /// `/api/v1` is appended for you.
   ViventClient({required String baseUrl, http.Client? httpClient})
-      : _http = ViventHttpClient(
-          baseUrl: baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl,
+      : baseUrl = baseUrl.endsWith('/')
+            ? baseUrl.substring(0, baseUrl.length - 1)
+            : baseUrl,
+        _http = ViventHttpClient(
+          baseUrl: baseUrl.endsWith('/')
+              ? baseUrl.substring(0, baseUrl.length - 1)
+              : baseUrl,
           client: httpClient,
         );
 

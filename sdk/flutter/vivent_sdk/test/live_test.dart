@@ -43,7 +43,8 @@ void main() {
   tearDownAll(() => host.close());
 
   /// Stands in for the media server's `on_publish` callback.
-  Future<void> publish(String ingestName, String streamKey, {bool stop = false}) async {
+  Future<void> publish(String ingestName, String streamKey,
+      {bool stop = false}) async {
     final res = await http.post(
       Uri.parse('$_baseUrl/hooks/srs/${stop ? 'on_unpublish' : 'on_publish'}'),
       headers: {'Content-Type': 'application/json'},
@@ -55,7 +56,8 @@ void main() {
       }),
     );
     final code = (jsonDecode(res.body) as Map<String, dynamic>)['code'];
-    expect(code, 0, reason: 'media server hook rejected the publish: ${res.body}');
+    expect(code, 0,
+        reason: 'media server hook rejected the publish: ${res.body}');
   }
 
   test('host creates an event and gets ingest credentials', () async {
@@ -95,9 +97,11 @@ void main() {
     expect(live.state, ViventEventState.live);
   });
 
-  test('viewer session joins a live event and parses the signed playback URL', () async {
+  test('viewer session joins a live event and parses the signed playback URL',
+      () async {
     final guest = ViventClient(baseUrl: _baseUrl);
-    final session = guest.watch(event.eventId, pollInterval: const Duration(seconds: 1));
+    final session =
+        guest.watch(event.eventId, pollInterval: const Duration(seconds: 1));
 
     await session.start();
     expect(session.status, ViventViewerStatus.playing);
@@ -109,7 +113,8 @@ void main() {
     expect(session.viewerId, isNotEmpty);
 
     // Chat reuses the same viewer identity — no second login.
-    await guest.chat.join(event.eventId, viewerId: session.viewerId, displayName: 'Ravi');
+    await guest.chat
+        .join(event.eventId, viewerId: session.viewerId, displayName: 'Ravi');
     final sent = await guest.chat.send(
       event.eventId,
       viewerId: session.viewerId!,
@@ -136,7 +141,8 @@ void main() {
     final participants = await host.chat.participants(event.eventId);
     expect(participants.map((p) => p.displayName), contains('Ravi'));
 
-    await host.chat.deleteMessage(event.eventId, message.id, reason: 'test cleanup');
+    await host.chat
+        .deleteMessage(event.eventId, message.id, reason: 'test cleanup');
     final remaining = await host.chat.messages(event.eventId);
     expect(remaining.map((m) => m.id), isNot(contains(message.id)));
   });
@@ -148,12 +154,15 @@ void main() {
 
     await publish(stage.ingestName, stage.streamKey!);
 
-    final feeds = await host.events.sources(event.eventId, withCredentials: true);
+    final feeds =
+        await host.events.sources(event.eventId, withCredentials: true);
     expect(feeds.liveCount, 2, reason: 'primary + Stage are both publishing');
 
-    final renamed = await host.events.renameSource(event.eventId, stage.id, label: 'Bride');
+    final renamed =
+        await host.events.renameSource(event.eventId, stage.id, label: 'Bride');
     expect(renamed.label, 'Bride');
-    expect(renamed.ingestName, stage.ingestName, reason: 'renaming must not move the ingest');
+    expect(renamed.ingestName, stage.ingestName,
+        reason: 'renaming must not move the ingest');
 
     // One camera dropping does not end the event: the primary is still up.
     await publish(stage.ingestName, stage.streamKey!, stop: true);
@@ -169,11 +178,13 @@ void main() {
 
     expect(
       () => host.events.removeSource(event.eventId, primary.id),
-      throwsA(isA<ViventApiException>().having((e) => e.statusCode, 'statusCode', 409)),
+      throwsA(isA<ViventApiException>()
+          .having((e) => e.statusCode, 'statusCode', 409)),
     );
   });
 
-  test('a delegate signs in with an access token and is scoped to one event', () async {
+  test('a delegate signs in with an access token and is scoped to one event',
+      () async {
     final grant = await host.events.grantAccess(
       event.eventId,
       role: ViventRole.operator,
@@ -195,11 +206,13 @@ void main() {
     // ...but an operator has no business on the guest list.
     expect(
       () => camera.guests.roster(event.eventId),
-      throwsA(isA<ViventApiException>().having((e) => e.statusCode, 'statusCode', 403)),
+      throwsA(isA<ViventApiException>()
+          .having((e) => e.statusCode, 'statusCode', 403)),
     );
 
     // Revocation takes effect on the delegate's very next request.
-    await host.events.revokeAccess(event.eventId, grant.id, reason: 'test complete');
+    await host.events
+        .revokeAccess(event.eventId, grant.id, reason: 'test complete');
     expect(
       () => camera.events.credentials(event.eventId),
       throwsA(isA<ViventApiException>()),
@@ -233,7 +246,8 @@ void main() {
 
     final roster = await host.guests.roster(event.eventId);
     expect(roster.summary['yes'], 1);
-    expect(roster.expectedAttendees, 3, reason: 'party size, not head count of respondents');
+    expect(roster.expectedAttendees, 3,
+        reason: 'party size, not head count of respondents');
 
     await host.guests.remove(event.eventId, guest.id);
     expect((await host.guests.roster(event.eventId)).guests, isEmpty);
@@ -248,7 +262,8 @@ void main() {
 
   test('ending the event moves a watching session to ended', () async {
     final guest = ViventClient(baseUrl: _baseUrl);
-    final session = guest.watch(event.eventId, pollInterval: const Duration(seconds: 1));
+    final session =
+        guest.watch(event.eventId, pollInterval: const Duration(seconds: 1));
     await session.start();
     expect(session.status, ViventViewerStatus.playing);
 
@@ -262,7 +277,8 @@ void main() {
 
     expect(
       () => host.events.playback(event.eventId),
-      throwsA(isA<ViventApiException>().having((e) => e.statusCode, 'statusCode', 409)),
+      throwsA(isA<ViventApiException>()
+          .having((e) => e.statusCode, 'statusCode', 409)),
     );
 
     session.dispose();

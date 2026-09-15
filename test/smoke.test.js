@@ -644,6 +644,16 @@ test('a multi-camera event ingests several named feeds at once', async () => {
   assert.equal(allLive.body.liveCount, 3, 'three cameras feeding one event');
   assert.equal((await api(`/api/v1/events/${multi.eventId}`)).body.state, 'live');
 
+  const guestViews = await api(`/api/v1/events/${multi.eventId}/views`);
+  assert.equal(guestViews.status, 200);
+  assert.equal(guestViews.body.views.length, 3, 'guests can switch among every camera');
+  assert.equal(guestViews.body.views.every((view) => view.live && view.playback?.hls), true);
+  assert.equal(
+    JSON.stringify(guestViews.body).includes('streamKey'),
+    false,
+    'public camera metadata never leaks ingest credentials'
+  );
+
   // The point of the whole phase: losing one camera mid-ceremony must not
   // interrupt the event.
   await api('/hooks/srs/on_unpublish', {

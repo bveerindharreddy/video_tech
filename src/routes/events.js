@@ -1,13 +1,13 @@
 const express = require('express');
 const db = require('../db');
 const redis = require('../redis');
-const config = require('../config');
 const asyncHandler = require('../asyncHandler');
 const { requirePublisher, requireEventPermission } = require('../auth');
 const { PERMISSIONS } = require('../permissions');
 const sources = require('../sources');
 const { newEventId, newStreamKey, newViewerId, normalizeEventId } = require('../eventIds');
-const { playbackUrls, ingestEndpoints, webrtcStreamUrl } = require('../urls');
+const { playbackUrls, ingestEndpoints } = require('../urls');
+const { publishOffer } = require('../webrtc');
 const { cleanString, SHORT_MAX, LONG_MAX } = require('../validate');
 const { joinLeaveLimiter, searchLimiter, eventCreateLimiter } = require('../rateLimit');
 
@@ -15,8 +15,6 @@ const { joinLeaveLimiter, searchLimiter, eventCreateLimiter } = require('../rate
 // middleware resolves either credential to req.event and req.actor, so these
 // handlers no longer do their own ownership check.
 const manageStream = requireEventPermission(PERMISSIONS.MANAGE_STREAM);
-
-const SDP_MAX = 20000; // real browser offers run 2-8KB; leaves generous headroom
 
 const router = express.Router();
 
@@ -200,6 +198,31 @@ router.get('/:eventId', asyncHandler(async (req, res) => {
   });
 }));
 
+// Public viewer switcher. Guests may see which cameras are currently live and
+// request playback for any of them, but ingest keys and encoder endpoints are
+// never exposed. The join endpoint remains responsible for counting a viewer;
+// switching cameras must not inflate concurrency.
+router.get('/:eventId/views', asyncHandler(async (req, res) => {
+  const event = await findEvent(req.params.eventId);
+  if (!event || event.terminated) {
+    return res.status(404).json({ error: 'Event not found' });
+  }
+
+  const rows = await sources.listForEvent(event.event_id);
+  const liveSources = await sources.withLiveness(event.event_id, rows);
+  return res.json({
+    eventId: event.event_id,
+    state: event.state,
+    views: liveSources.map((source) => ({
+      id: source.id,
+      label: source.label,
+      isPrimary: source.isPrimary,
+      live: source.live,
+      playback: source.live ? playbackUrls(source.ingestName) : null
+    }))
+  });
+}));
+
 // Ingest credentials never travel on the public event payload. An authorized
 // cameraman needs these to point their encoder at the event, so this is
 // permission-gated rather than owner-only.
@@ -260,35 +283,7 @@ router.post('/:eventId/webrtc/offer', manageStream, asyncHandler(async (req, res
     return res.status(409).json({ error: 'Event has already ended' });
   }
 
-  const sdpCheck = cleanString(req.body?.sdp, { fieldName: 'sdp', max: SDP_MAX });
-  if (sdpCheck.error) {
-    return res.status(400).json({ error: sdpCheck.error });
-  }
-  if (!sdpCheck.value.startsWith('v=0')) {
-    return res.status(400).json({ error: 'sdp does not look like a valid SDP offer' });
-  }
-
-  const apiUrl = `${config.srsApiUrl}/rtc/v1/publish/`;
-  const streamurl = webrtcStreamUrl(event.event_id, event.stream_key);
-
-  let upstream;
-  try {
-    const response = await fetch(apiUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ api: apiUrl, streamurl, sdp: sdpCheck.value, clientip: null })
-    });
-    upstream = await response.json();
-  } catch (error) {
-    return res.status(502).json({ error: 'Media server unreachable', detail: error.message });
-  }
-
-  if (upstream.code) {
-    console.warn('[webrtc] SRS rejected publish offer:', upstream);
-    return res.status(502).json({ error: 'Media server rejected the offer', detail: upstream });
-  }
-
-  return res.json({ sdp: upstream.sdp, sessionId: upstream.sessionid });
+  return publishOffer(res, { ingestName: event.event_id, streamKey: event.stream_key, sdp: req.body?.sdp });
 }));
 
 router.post('/:eventId/end', manageStream, asyncHandler(async (req, res) => {

@@ -13,7 +13,8 @@ class AuthService {
   /// publisher account is provisioned. A banned publisher gets 403.
   Future<ViventPublisherSession> signInWithApiKey(String apiKey) async {
     final res = await _http.post('/auth/token', body: {'apiKey': apiKey});
-    final session = ViventPublisherSession.fromJson(res as Map<String, dynamic>);
+    final session =
+        ViventPublisherSession.fromJson(res as Map<String, dynamic>);
     _http.setToken(session.token);
     return session;
   }
@@ -23,7 +24,8 @@ class AuthService {
   /// that single event and role. It cannot create events or reach another
   /// event, and it stops working the moment the host revokes the grant.
   Future<ViventEventSession> signInWithAccessToken(String accessToken) async {
-    final res = await _http.post('/auth/event-token', body: {'accessToken': accessToken});
+    final res = await _http
+        .post('/auth/event-token', body: {'accessToken': accessToken});
     final session = ViventEventSession.fromJson(res as Map<String, dynamic>);
     _http.setToken(session.token);
     return session;

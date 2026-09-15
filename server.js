@@ -1,4 +1,5 @@
 const express = require('express');
+const path = require('path');
 const config = require('./src/config');
 const db = require('./src/db');
 const redis = require('./src/redis');
@@ -18,7 +19,10 @@ const app = express();
 
 app.set('trust proxy', true);
 app.use(express.json({ limit: '100kb' }));
-app.use(express.static('public'));
+// Celebration OS is the single web client. The viewer/invitation routes in
+// public remain part of that web product while their React screens are phased in.
+app.use(express.static(path.join(__dirname, 'web', 'dist')));
+app.use(express.static(path.join(__dirname, 'public')));
 
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/events', eventRoutes);
@@ -137,11 +141,20 @@ async function start() {
   }
 
   // Schedule cleanup every 24 hours, starting 10 seconds after boot.
-  setTimeout(() => {
+  const retentionStartTimer = setTimeout(() => {
     console.log('[retention] cleanup job started');
     cleanupExpiredRecordings();
-    setInterval(cleanupExpiredRecordings, 24 * 60 * 60 * 1000);
+    retentionInterval = setInterval(cleanupExpiredRecordings, 24 * 60 * 60 * 1000);
   }, 10000);
+  let retentionInterval;
+
+  // `start()` is also used by integration tests and short-lived embedded
+  // deployments. Do not leave a timer querying a pool that its owner has
+  // already closed, and do not keep Node alive after the HTTP server closes.
+  server.once('close', () => {
+    clearTimeout(retentionStartTimer);
+    if (retentionInterval) clearInterval(retentionInterval);
+  });
 
   const shutdown = async (signal) => {
     console.log(`[boot] ${signal} received, shutting down`);

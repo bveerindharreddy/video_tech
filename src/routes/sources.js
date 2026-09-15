@@ -7,6 +7,7 @@ const { PERMISSIONS } = require('../permissions');
 const sources = require('../sources');
 const { cleanString, SHORT_MAX } = require('../validate');
 const { sourceManageLimiter } = require('../rateLimit');
+const { publishOffer } = require('../webrtc');
 
 // Mounted at /api/v1/events/:eventId/sources with mergeParams.
 //
@@ -56,6 +57,16 @@ router.get('/', asyncHandler(async (req, res) => {
     count: list.length,
     liveCount: list.filter((source) => source.live).length
   });
+}));
+
+// Each browser/phone publishes to its own feed. This prevents multiple camera
+// devices from colliding on the event's primary WebRTC stream name.
+router.post('/:sourceId/webrtc/offer', asyncHandler(async (req, res) => {
+  const source = await findSource(req.event.event_id, req.params.sourceId);
+  if (!source) return res.status(404).json({ error: 'Camera feed not found' });
+  if (req.event.terminated) return res.status(409).json({ error: 'Event was terminated by an operator' });
+  if (req.event.state === 'ended') return res.status(409).json({ error: 'Event has already ended' });
+  return publishOffer(res, { ingestName: source.ingest_name, streamKey: source.stream_key, sdp: req.body?.sdp });
 }));
 
 // Renaming is safe mid-event: ingest names are random suffixes, never derived

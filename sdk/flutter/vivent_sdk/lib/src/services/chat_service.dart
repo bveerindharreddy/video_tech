@@ -120,7 +120,8 @@ class ChatService {
   /// `POST /events/:eventId/chat/messages/:messageId/pin` — the
   /// announcement affordance: pin the message the whole room should see.
   Future<bool> pin(String eventId, int messageId, {bool pinned = true}) async {
-    final res = await _http.post('/events/$eventId/chat/messages/$messageId/pin', body: {
+    final res = await _http
+        .post('/events/$eventId/chat/messages/$messageId/pin', body: {
       'pinned': pinned,
     });
     return (res as Map<String, dynamic>)['pinned'] as bool? ?? pinned;
@@ -134,7 +135,8 @@ class ChatService {
 
   /// `POST .../chat/participants/:participantId/mute` — blocks further
   /// posting without erasing history.
-  Future<ViventChatParticipant> mute(String eventId, int participantId, {bool muted = true}) async {
+  Future<ViventChatParticipant> mute(String eventId, int participantId,
+      {bool muted = true}) async {
     final res = await _http.post(
       '/events/$eventId/chat/participants/$participantId/mute',
       body: {'muted': muted},
@@ -143,8 +145,10 @@ class ChatService {
   }
 
   /// `POST .../chat/participants/:participantId/remove`
-  Future<ViventChatParticipant> removeParticipant(String eventId, int participantId) async {
-    final res = await _http.post('/events/$eventId/chat/participants/$participantId/remove');
+  Future<ViventChatParticipant> removeParticipant(
+      String eventId, int participantId) async {
+    final res = await _http
+        .post('/events/$eventId/chat/participants/$participantId/remove');
     return ViventChatParticipant.fromJson(res as Map<String, dynamic>);
   }
 }

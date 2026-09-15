@@ -284,6 +284,9 @@
                   <button id="flipCamBtn" title="Flip camera">🔄</button>
                 </div>
               </div>
+              <label style="margin-bottom:.75rem;">This device publishes as
+                <select id="publishSource"><option value="">Main · primary</option></select>
+              </label>
               <button class="primary block" id="goLiveBtn">Start Event</button>
               <button class="danger block" id="endEventBtn" hidden>End Event</button>
               <div class="status-line" id="liveStatus"></div>
@@ -552,6 +555,7 @@
           return;
         }
         renderDetail(detailEvent);
+        loadPublishSources();
         showPane('live');
         startDetailPolling(eventId);
       }
@@ -853,10 +857,25 @@
               if (!confirm('Retire this camera? Its stream key stops working immediately.')) return;
               await api(`/api/v1/events/${currentEventId()}/sources/${btn.dataset.removeCam}`, { method: 'DELETE' });
               loadCameras();
+              loadPublishSources();
             });
           });
         } catch (error) {
           list.innerHTML = `<p class="muted">${escapeHtml(error.message)}</p>`;
+        }
+      }
+
+      async function loadPublishSources() {
+        const select = el('publishSource');
+        const previous = select.value;
+        try {
+          const data = await api(`/api/v1/events/${currentEventId()}/sources?credentials=true`);
+          select.innerHTML = data.sources.map((source) =>
+            `<option value="${source.id}" data-primary="${source.isPrimary}">${escapeHtml(source.label)}${source.isPrimary ? ' · primary' : ''}</option>`
+          ).join('');
+          if ([...select.options].some((option) => option.value === previous)) select.value = previous;
+        } catch (error) {
+          select.innerHTML = '<option value="">Camera feeds unavailable</option>';
         }
       }
 
@@ -869,6 +888,7 @@
           });
           el('cameraLabel').value = '';
           loadCameras();
+          loadPublishSources();
         } catch (error) { alert(error.message); }
       });
 
@@ -1056,11 +1076,19 @@
         };
 
         try {
+          // Arm the lifecycle before negotiating media. This is idempotent and
+          // makes the UI state accurate even if signaling later fails.
+          detailEvent = await api(`/api/v1/events/${detailEvent.eventId}/start`, { method: 'POST' });
+          renderDetail(detailEvent);
           const offer = await pc.createOffer();
           await pc.setLocalDescription(offer);
           await waitForIceGatheringComplete(pc);
 
-          const answer = await api(`/api/v1/events/${detailEvent.eventId}/webrtc/offer`, {
+          const selected = el('publishSource').selectedOptions[0];
+          const offerPath = selected && selected.dataset.primary === 'false'
+            ? `/api/v1/events/${detailEvent.eventId}/sources/${selected.value}/webrtc/offer`
+            : `/api/v1/events/${detailEvent.eventId}/webrtc/offer`;
+          const answer = await api(offerPath, {
             method: 'POST',
             body: JSON.stringify({ sdp: pc.localDescription.sdp })
           });

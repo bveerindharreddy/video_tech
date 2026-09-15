@@ -41,7 +41,8 @@ services:
       BUNNY_TOKEN_KEY: ${BUNNY_TOKEN_KEY:-}
       SRS_API_URL: http://srs:1985
     ports:
-      - "127.0.0.1:3000:3000"
+      # The demo mobile SDK connects over the local Wi-Fi network.
+      - "3000:3000"
     depends_on:
       postgres:
         condition: service_healthy

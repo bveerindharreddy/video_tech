@@ -1,5 +1,9 @@
 # Vivent Self-Hosted Live Streaming Platform
 
+> This repository is the single source of truth for the Vivent web client,
+> Flutter mobile client and SDK, backend, and media stack. See
+> [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md) before moving it.
+
 A self-hosted stack for streaming celebrations: guests receive an **Event ID**
 when the invitation is created, the host taps **Start Event** when the time
 comes, and guests tap **Join Celebration** to watch. The same Event ID carries
@@ -82,6 +86,7 @@ deploy.
 - [docs/ENCODER_PROFILES.md](docs/ENCODER_PROFILES.md) — OBS, ATEM Mini, YOLOBox, GoPro, Teradek, native mobile
 - [docs/CDN_AND_TLS.md](docs/CDN_AND_TLS.md) — Bunny pull zone, token auth, TLS, firewall rules
 - [docs/LOAD_TESTING.md](docs/LOAD_TESTING.md) — capacity testing and the pilot cutover checklist
+- [docs/DEMO_RUNBOOK.md](docs/DEMO_RUNBOOK.md) — next-week demo setup, multi-device procedure, and fallback
 - [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/DEPLOYMENT_STRATEGY.md](docs/DEPLOYMENT_STRATEGY.md) — the original plan
 
 ## Event IDs

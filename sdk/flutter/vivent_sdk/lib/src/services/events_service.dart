@@ -77,8 +77,24 @@ class EventsService {
   ///
   /// Returns `(sdp, sessionId)`. Wire it to a `RTCPeerConnection` from
   /// `flutter_webrtc` — see the README's "publishing from the phone".
-  Future<({String sdp, String? sessionId})> webrtcOffer(String eventId, String sdp) async {
-    final res = await _http.post('/events/$eventId/webrtc/offer', body: {'sdp': sdp});
+  Future<({String sdp, String? sessionId})> webrtcOffer(
+      String eventId, String sdp) async {
+    final res =
+        await _http.post('/events/$eventId/webrtc/offer', body: {'sdp': sdp});
+    final map = res as Map<String, dynamic>;
+    return (sdp: map['sdp'] as String, sessionId: map['sessionId'] as String?);
+  }
+
+  /// Publishes this device to a named camera feed instead of the primary one.
+  /// Multiple phones must each use a different [sourceId].
+  Future<({String sdp, String? sessionId})> sourceWebrtcOffer(
+    String eventId,
+    int sourceId,
+    String sdp,
+  ) async {
+    final res = await _http.post(
+        '/events/$eventId/sources/$sourceId/webrtc/offer',
+        body: {'sdp': sdp});
     final map = res as Map<String, dynamic>;
     return (sdp: map['sdp'] as String, sessionId: map['sessionId'] as String?);
   }
@@ -127,15 +143,18 @@ class EventsService {
   /// `POST /events/:eventId/sources` — add a camera (Stage, Bride, Groom,
   /// Entrance…). Returns the feed with its own stream key and endpoints.
   /// Requires `manage_stream`.
-  Future<ViventSource> addSource(String eventId, {required String label}) async {
-    final res = await _http.post('/events/$eventId/sources', body: {'label': label});
+  Future<ViventSource> addSource(String eventId,
+      {required String label}) async {
+    final res =
+        await _http.post('/events/$eventId/sources', body: {'label': label});
     return ViventSource.fromJson(res as Map<String, dynamic>);
   }
 
   /// `GET /events/:eventId/sources` — every feed with live status. Pass
   /// [withCredentials] to also get keys and ingest endpoints. This is what a
   /// switcher UI polls.
-  Future<ViventSourceList> sources(String eventId, {bool withCredentials = false}) async {
+  Future<ViventSourceList> sources(String eventId,
+      {bool withCredentials = false}) async {
     final res = await _http.get('/events/$eventId/sources', query: {
       if (withCredentials) 'credentials': 'true',
     });
@@ -145,8 +164,10 @@ class EventsService {
   /// `PATCH /events/:eventId/sources/:sourceId` — rename. Safe mid-event:
   /// ingest names are random suffixes, never derived from the label, so an
   /// already-configured encoder keeps working.
-  Future<ViventSource> renameSource(String eventId, int sourceId, {required String label}) async {
-    final res = await _http.patch('/events/$eventId/sources/$sourceId', body: {'label': label});
+  Future<ViventSource> renameSource(String eventId, int sourceId,
+      {required String label}) async {
+    final res = await _http
+        .patch('/events/$eventId/sources/$sourceId', body: {'label': label});
     return ViventSource.fromJson(res as Map<String, dynamic>);
   }
 
@@ -185,8 +206,10 @@ class EventsService {
 
   /// `POST /events/:eventId/access/:grantId/revoke` — host only. Immediate:
   /// the delegate's existing JWT stops working on their next request.
-  Future<ViventAccessGrant> revokeAccess(String eventId, int grantId, {String? reason}) async {
-    final res = await _http.post('/events/$eventId/access/$grantId/revoke', body: {
+  Future<ViventAccessGrant> revokeAccess(String eventId, int grantId,
+      {String? reason}) async {
+    final res =
+        await _http.post('/events/$eventId/access/$grantId/revoke', body: {
       if (reason != null) 'reason': reason,
     });
     return ViventAccessGrant.fromJson(res as Map<String, dynamic>);

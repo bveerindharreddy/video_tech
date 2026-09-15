@@ -17,5 +17,6 @@ class ViventApiException implements Exception {
   });
 
   @override
-  String toString() => 'ViventApiException($statusCode${code != null ? ', $code' : ''}): $message';
+  String toString() =>
+      'ViventApiException($statusCode${code != null ? ', $code' : ''}): $message';
 }

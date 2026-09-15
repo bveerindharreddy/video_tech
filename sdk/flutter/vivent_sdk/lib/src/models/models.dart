@@ -2,7 +2,8 @@
 // and docs/API.md). Unknown/absent fields decode to null rather than throwing,
 // so an older app build keeps working against a newer server.
 
-DateTime? _date(dynamic v) => v == null ? null : DateTime.tryParse(v.toString());
+DateTime? _date(dynamic v) =>
+    v == null ? null : DateTime.tryParse(v.toString());
 
 /// Postgres returns every BIGSERIAL id as a JSON *string* (node-postgres does
 /// not narrow int8 to a JS number, since it does not always fit one), while
@@ -35,7 +36,8 @@ class ViventIngestEndpoint {
     this.latencyMs,
   });
 
-  factory ViventIngestEndpoint.fromJson(Map<String, dynamic> json) => ViventIngestEndpoint(
+  factory ViventIngestEndpoint.fromJson(Map<String, dynamic> json) =>
+      ViventIngestEndpoint(
         url: json['url'] as String? ?? '',
         streamKey: json['streamKey'] as String?,
         combined: json['combined'] as String?,
@@ -55,9 +57,15 @@ class ViventIngest {
   ViventIngest({this.rtmp, this.rtmps, this.srt});
 
   factory ViventIngest.fromJson(Map<String, dynamic> json) => ViventIngest(
-        rtmp: json['rtmp'] != null ? ViventIngestEndpoint.fromJson(json['rtmp']) : null,
-        rtmps: json['rtmps'] != null ? ViventIngestEndpoint.fromJson(json['rtmps']) : null,
-        srt: json['srt'] != null ? ViventIngestEndpoint.fromJson(json['srt']) : null,
+        rtmp: json['rtmp'] != null
+            ? ViventIngestEndpoint.fromJson(json['rtmp'])
+            : null,
+        rtmps: json['rtmps'] != null
+            ? ViventIngestEndpoint.fromJson(json['rtmps'])
+            : null,
+        srt: json['srt'] != null
+            ? ViventIngestEndpoint.fromJson(json['srt'])
+            : null,
       );
 }
 
@@ -114,7 +122,9 @@ class ViventSource {
         createdAt: _date(json['createdAt']),
         lastLiveAt: _date(json['lastLiveAt']),
         streamKey: json['streamKey'] as String?,
-        ingest: json['ingest'] != null ? ViventIngest.fromJson(json['ingest']) : null,
+        ingest: json['ingest'] != null
+            ? ViventIngest.fromJson(json['ingest'])
+            : null,
       );
 }
 
@@ -125,8 +135,11 @@ class ViventSourceList {
 
   ViventSourceList({required this.sources, required this.liveCount});
 
-  factory ViventSourceList.fromJson(Map<String, dynamic> json) => ViventSourceList(
-        sources: (json['sources'] as List? ?? []).map((e) => ViventSource.fromJson(e)).toList(),
+  factory ViventSourceList.fromJson(Map<String, dynamic> json) =>
+      ViventSourceList(
+        sources: (json['sources'] as List? ?? [])
+            .map((e) => ViventSource.fromJson(e))
+            .toList(),
         liveCount: _int(json['liveCount']),
       );
 }
@@ -215,9 +228,15 @@ class ViventEvent {
         retentionDays: _intOrNull(json['retentionDays']),
         viewers: _intOrNull(json['viewers']),
         streamKey: json['streamKey'] as String?,
-        ingest: json['ingest'] != null ? ViventIngest.fromJson(json['ingest']) : null,
-        playback: json['playback'] != null ? ViventPlayback.fromJson(json['playback']) : null,
-        sources: (json['sources'] as List?)?.map((e) => ViventSource.fromJson(e)).toList(),
+        ingest: json['ingest'] != null
+            ? ViventIngest.fromJson(json['ingest'])
+            : null,
+        playback: json['playback'] != null
+            ? ViventPlayback.fromJson(json['playback'])
+            : null,
+        sources: (json['sources'] as List?)
+            ?.map((e) => ViventSource.fromJson(e))
+            .toList(),
         raw: json,
       );
 }
@@ -237,10 +256,13 @@ class ViventJoinResult {
     this.viewers,
   });
 
-  factory ViventJoinResult.fromJson(Map<String, dynamic> json) => ViventJoinResult(
+  factory ViventJoinResult.fromJson(Map<String, dynamic> json) =>
+      ViventJoinResult(
         event: ViventEvent.fromJson(json),
         viewerId: json['viewerId'] as String,
-        playback: json['playback'] != null ? ViventPlayback.fromJson(json['playback']) : null,
+        playback: json['playback'] != null
+            ? ViventPlayback.fromJson(json['playback'])
+            : null,
         viewers: _intOrNull(json['viewers']),
       );
 }
@@ -259,10 +281,12 @@ class ViventPlaybackRefresh {
     this.viewers,
   });
 
-  factory ViventPlaybackRefresh.fromJson(Map<String, dynamic> json) => ViventPlaybackRefresh(
+  factory ViventPlaybackRefresh.fromJson(Map<String, dynamic> json) =>
+      ViventPlaybackRefresh(
         eventId: json['eventId'] as String,
         state: ViventEventState.parse(json['state'] as String?),
-        playback: ViventPlayback.fromJson(json['playback'] as Map<String, dynamic>),
+        playback:
+            ViventPlayback.fromJson(json['playback'] as Map<String, dynamic>),
         viewers: _intOrNull(json['viewers']),
       );
 }
@@ -311,7 +335,8 @@ class ViventAccessGrant {
     this.accessToken,
   });
 
-  factory ViventAccessGrant.fromJson(Map<String, dynamic> json) => ViventAccessGrant(
+  factory ViventAccessGrant.fromJson(Map<String, dynamic> json) =>
+      ViventAccessGrant(
         id: _int(json['id']),
         role: ViventRole.parse(json['role'] as String?),
         label: json['label'] as String? ?? '',
@@ -341,7 +366,8 @@ class ViventEventSession {
     this.permissions = const [],
   });
 
-  factory ViventEventSession.fromJson(Map<String, dynamic> json) => ViventEventSession(
+  factory ViventEventSession.fromJson(Map<String, dynamic> json) =>
+      ViventEventSession(
         token: json['token'] as String,
         eventId: json['eventId'] as String,
         role: ViventRole.parse(json['role'] as String?),
@@ -364,7 +390,8 @@ class ViventPublisherSession {
     required this.publisherName,
   });
 
-  factory ViventPublisherSession.fromJson(Map<String, dynamic> json) => ViventPublisherSession(
+  factory ViventPublisherSession.fromJson(Map<String, dynamic> json) =>
+      ViventPublisherSession(
         token: json['token'] as String,
         publisherId: _int(json['publisher']?['id']),
         publisherName: json['publisher']?['name'] as String? ?? '',
@@ -423,8 +450,11 @@ class ViventGuestRoster {
     required this.attendeeSummary,
   });
 
-  factory ViventGuestRoster.fromJson(Map<String, dynamic> json) => ViventGuestRoster(
-        guests: (json['guests'] as List? ?? []).map((e) => ViventGuest.fromJson(e)).toList(),
+  factory ViventGuestRoster.fromJson(Map<String, dynamic> json) =>
+      ViventGuestRoster(
+        guests: (json['guests'] as List? ?? [])
+            .map((e) => ViventGuest.fromJson(e))
+            .toList(),
         summary: _counts(json['summary']),
         attendeeSummary: _counts(json['attendeeSummary']),
       );
@@ -502,7 +532,8 @@ class ViventChatParticipant {
     this.joinedAt,
   });
 
-  factory ViventChatParticipant.fromJson(Map<String, dynamic> json) => ViventChatParticipant(
+  factory ViventChatParticipant.fromJson(Map<String, dynamic> json) =>
+      ViventChatParticipant(
         id: _int(json['id']),
         viewerId: json['viewerId'] as String? ?? '',
         displayName: json['displayName'] as String? ?? '',

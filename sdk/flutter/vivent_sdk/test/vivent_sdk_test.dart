@@ -8,7 +8,9 @@ import 'package:vivent_sdk/vivent_sdk.dart';
 /// Payloads copied from the control plane's own response builders
 /// (src/routes/events.js, chat.js, guests.js) so a shape change on the
 /// server breaks these tests rather than the app.
-Map<String, dynamic> eventPayload({String state = 'scheduled', bool credentials = false}) => {
+Map<String, dynamic> eventPayload(
+        {String state = 'scheduled', bool credentials = false}) =>
+    {
       'eventId': 'EV-MF25GG-SAZ8Y67M',
       'eventUuid': '11111111-2222-3333-4444-555555555555',
       'title': 'Priya & Arjun',
@@ -27,30 +29,45 @@ Map<String, dynamic> eventPayload({String state = 'scheduled', bool credentials 
           'rtmp': {
             'url': 'rtmp://ingest.example.com:1935/live',
             'streamKey': 'EV-MF25GG-SAZ8Y67M?key=sk_test',
-            'combined': 'rtmp://ingest.example.com:1935/live/EV-MF25GG-SAZ8Y67M?key=sk_test',
+            'combined':
+                'rtmp://ingest.example.com:1935/live/EV-MF25GG-SAZ8Y67M?key=sk_test',
           },
-          'rtmps': {'url': 'rtmps://ingest.example.com/live', 'streamKey': 'EV-MF25GG-SAZ8Y67M?key=sk_test'},
-          'srt': {'url': 'srt://ingest.example.com:10080?streamid=x', 'streamId': 'x', 'latencyMs': 120},
+          'rtmps': {
+            'url': 'rtmps://ingest.example.com/live',
+            'streamKey': 'EV-MF25GG-SAZ8Y67M?key=sk_test'
+          },
+          'srt': {
+            'url': 'srt://ingest.example.com:10080?streamid=x',
+            'streamId': 'x',
+            'latencyMs': 120
+          },
         },
       },
     };
 
 Map<String, dynamic> playbackPayload({String? expiresAt}) => {
-      'hls': 'https://cdn.example.com/live/EV-MF25GG-SAZ8Y67M.m3u8?token=t&expires=1',
+      'hls':
+          'https://cdn.example.com/live/EV-MF25GG-SAZ8Y67M.m3u8?token=t&expires=1',
       'hlsExpiresAt': expiresAt,
       'flv': 'https://origin.example.com/live/EV-MF25GG-SAZ8Y67M.flv',
       'webrtc': 'webrtc://rtc.example.com/live/EV-MF25GG-SAZ8Y67M',
     };
 
 ViventClient clientFor(Future<http.Response> Function(http.Request) handler) =>
-    ViventClient(baseUrl: 'https://stream.example.com', httpClient: MockClient(handler));
+    ViventClient(
+        baseUrl: 'https://stream.example.com', httpClient: MockClient(handler));
 
 void main() {
   test('signInWithApiKey installs the bearer token for later calls', () async {
     String? seenAuth;
     final client = clientFor((req) async {
       if (req.url.path == '/api/v1/auth/token') {
-        return http.Response(jsonEncode({'token': 'jwt-abc', 'publisher': {'id': '1', 'name': 'Vivent Mobile App'}}), 200);
+        return http.Response(
+            jsonEncode({
+              'token': 'jwt-abc',
+              'publisher': {'id': '1', 'name': 'Vivent Mobile App'}
+            }),
+            200);
       }
       seenAuth = req.headers['Authorization'];
       return http.Response(jsonEncode(eventPayload(credentials: true)), 201);
@@ -65,9 +82,11 @@ void main() {
   });
 
   test('create parses ingest endpoints for every protocol', () async {
-    final client = clientFor((_) async => http.Response(jsonEncode(eventPayload(credentials: true)), 201));
+    final client = clientFor((_) async =>
+        http.Response(jsonEncode(eventPayload(credentials: true)), 201));
 
-    final event = await client.events.create(title: 'Priya & Arjun', hostName: 'Priya');
+    final event =
+        await client.events.create(title: 'Priya & Arjun', hostName: 'Priya');
     expect(event.eventId, 'EV-MF25GG-SAZ8Y67M');
     expect(event.streamKey, 'sk_test');
     expect(event.ingest!.rtmp!.combined, contains('key=sk_test'));
@@ -77,7 +96,12 @@ void main() {
   test('search unwraps the events envelope', () async {
     final client = clientFor((req) async {
       expect(req.url.queryParameters['q'], 'priya');
-      return http.Response(jsonEncode({'events': [eventPayload()], 'count': 1}), 200);
+      return http.Response(
+          jsonEncode({
+            'events': [eventPayload()],
+            'count': 1
+          }),
+          200);
     });
 
     final results = await client.events.search(q: 'priya');
@@ -85,8 +109,10 @@ void main() {
     expect(results.first.title, 'Priya & Arjun');
   });
 
-  test('a non-2xx response throws ViventApiException carrying the server error', () async {
-    final client = clientFor((_) async => http.Response(jsonEncode({'error': 'Event has already ended'}), 409));
+  test('a non-2xx response throws ViventApiException carrying the server error',
+      () async {
+    final client = clientFor((_) async =>
+        http.Response(jsonEncode({'error': 'Event has already ended'}), 409));
 
     expect(
       () => client.events.start('EV-MF25GG-SAZ8Y67M'),
@@ -96,7 +122,8 @@ void main() {
     );
   });
 
-  test('viewer session waits while the event is not live, then plays', () async {
+  test('viewer session waits while the event is not live, then plays',
+      () async {
     var joins = 0;
     final client = clientFor((req) async {
       joins++;
@@ -113,7 +140,8 @@ void main() {
       );
     });
 
-    final session = client.watch('EV-MF25GG-SAZ8Y67M', pollInterval: const Duration(milliseconds: 20));
+    final session = client.watch('EV-MF25GG-SAZ8Y67M',
+        pollInterval: const Duration(milliseconds: 20));
     await session.start();
     expect(session.status, ViventViewerStatus.waiting);
     expect(session.hlsUrl, isNull);
@@ -127,17 +155,25 @@ void main() {
     await session.leaveAndDispose();
   });
 
-  test('viewer session reuses its viewerId on reconnect so guests are not double-counted', () async {
+  test(
+      'viewer session reuses its viewerId on reconnect so guests are not double-counted',
+      () async {
     final seen = <String?>[];
     final client = clientFor((req) async {
-      seen.add((jsonDecode(req.body) as Map<String, dynamic>)['viewerId'] as String?);
+      seen.add((jsonDecode(req.body) as Map<String, dynamic>)['viewerId']
+          as String?);
       return http.Response(
-        jsonEncode({...eventPayload(state: 'starting'), 'viewerId': 'vw_1', 'playback': null}),
+        jsonEncode({
+          ...eventPayload(state: 'starting'),
+          'viewerId': 'vw_1',
+          'playback': null
+        }),
         200,
       );
     });
 
-    final session = client.watch('EV-MF25GG-SAZ8Y67M', pollInterval: const Duration(milliseconds: 20));
+    final session = client.watch('EV-MF25GG-SAZ8Y67M',
+        pollInterval: const Duration(milliseconds: 20));
     await session.start();
     await Future<void>.delayed(const Duration(milliseconds: 50));
     await session.leaveAndDispose();
@@ -151,10 +187,16 @@ void main() {
     final client = clientFor((req) async {
       if (req.url.path.endsWith('/leave')) {
         left = true;
-        return http.Response(jsonEncode({'eventId': 'EV-MF25GG-SAZ8Y67M', 'viewers': 0}), 200);
+        return http.Response(
+            jsonEncode({'eventId': 'EV-MF25GG-SAZ8Y67M', 'viewers': 0}), 200);
       }
       return http.Response(
-        jsonEncode({...eventPayload(state: 'live'), 'viewerId': 'vw_1', 'playback': playbackPayload(), 'viewers': 1}),
+        jsonEncode({
+          ...eventPayload(state: 'live'),
+          'viewerId': 'vw_1',
+          'playback': playbackPayload(),
+          'viewers': 1
+        }),
         200,
       );
     });
@@ -167,7 +209,11 @@ void main() {
 
   test('viewer session reports ended when the host stops', () async {
     final client = clientFor((_) async => http.Response(
-          jsonEncode({...eventPayload(state: 'ended'), 'viewerId': 'vw_1', 'playback': null}),
+          jsonEncode({
+            ...eventPayload(state: 'ended'),
+            'viewerId': 'vw_1',
+            'playback': null
+          }),
           200,
         ));
 
@@ -193,7 +239,11 @@ void main() {
                     'body': 'message $batch',
                     'pinned': false,
                     'createdAt': '2026-09-01T10:00:00.000Z',
-                    'author': {'viewerId': 'vw_1', 'displayName': 'Ravi', 'role': 'guest'},
+                    'author': {
+                      'viewerId': 'vw_1',
+                      'displayName': 'Ravi',
+                      'role': 'guest'
+                    },
                   }
                 ],
           'count': 1,
@@ -219,7 +269,14 @@ void main() {
     final client = clientFor((_) async => http.Response(
           jsonEncode({
             'guests': [
-              {'id': '1', 'name': 'Ravi', 'contact': null, 'partySize': 2, 'rsvpStatus': 'yes', 'rsvpNote': null}
+              {
+                'id': '1',
+                'name': 'Ravi',
+                'contact': null,
+                'partySize': 2,
+                'rsvpStatus': 'yes',
+                'rsvpNote': null
+              }
             ],
             'count': 1,
             'summary': {'pending': 0, 'yes': 1, 'no': 0, 'maybe': 0},
@@ -234,7 +291,8 @@ void main() {
     expect(roster.expectedAttendees, 2);
   });
 
-  test('grantAccess sends the wire role name and returns the one-time token', () async {
+  test('grantAccess sends the wire role name and returns the one-time token',
+      () async {
     final client = clientFor((req) async {
       expect(jsonDecode(req.body)['role'], 'co_host');
       return http.Response(
@@ -242,7 +300,12 @@ void main() {
           'id': '7',
           'role': 'co_host',
           'label': 'Ravi',
-          'permissions': ['manage_stream', 'manage_chat', 'manage_guests', 'contribute_media'],
+          'permissions': [
+            'manage_stream',
+            'manage_chat',
+            'manage_guests',
+            'contribute_media'
+          ],
           'revoked': false,
           'eventId': 'EV-MF25GG-SAZ8Y67M',
           'accessToken': 'ea_secret',

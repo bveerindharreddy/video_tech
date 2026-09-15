@@ -30,7 +30,8 @@ class ViventHttpClient {
             for (final e in query.entries)
               if (e.value != null) e.key: e.value.toString(),
           };
-    return Uri.parse('$baseUrl/api/v1$clean').replace(queryParameters: q?.isEmpty == true ? null : q);
+    return Uri.parse('$baseUrl/api/v1$clean')
+        .replace(queryParameters: q?.isEmpty == true ? null : q);
   }
 
   Map<String, String> get _headers => {
@@ -50,7 +51,8 @@ class ViventHttpClient {
   Future<dynamic> delete(String path, {Map<String, dynamic>? body}) =>
       _send('DELETE', _uri(path), body: body);
 
-  Future<dynamic> _send(String method, Uri uri, {Map<String, dynamic>? body}) async {
+  Future<dynamic> _send(String method, Uri uri,
+      {Map<String, dynamic>? body}) async {
     final req = http.Request(method, uri)..headers.addAll(_headers);
     if (body != null) req.body = jsonEncode(body);
 
@@ -63,7 +65,10 @@ class ViventHttpClient {
       final map = decoded is Map<String, dynamic> ? decoded : null;
       throw ViventApiException(
         statusCode: res.statusCode,
-        message: map?['error']?.toString() ?? map?['message']?.toString() ?? res.reasonPhrase ?? 'Request failed',
+        message: map?['error']?.toString() ??
+            map?['message']?.toString() ??
+            res.reasonPhrase ??
+            'Request failed',
         code: map?['code']?.toString(),
         body: map,
       );

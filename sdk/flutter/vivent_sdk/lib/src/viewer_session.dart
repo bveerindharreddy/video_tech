@@ -93,7 +93,8 @@ class ViventViewerSession extends ChangeNotifier {
     // in which case _tick has taken over with the refresh timer and there is
     // nothing left to poll for.
     if (!_disposed &&
-        (_status == ViventViewerStatus.waiting || _status == ViventViewerStatus.error)) {
+        (_status == ViventViewerStatus.waiting ||
+            _status == ViventViewerStatus.error)) {
       _poll ??= Timer.periodic(pollInterval, (_) => _tick());
     }
   }
@@ -147,7 +148,8 @@ class ViventViewerSession extends ChangeNotifier {
     final delay = expiry == null
         ? pollInterval * 6
         : expiry.difference(DateTime.now()) - refreshMargin;
-    _refresh = Timer(delay.isNegative ? Duration.zero : delay, _refreshPlayback);
+    _refresh =
+        Timer(delay.isNegative ? Duration.zero : delay, _refreshPlayback);
   }
 
   Future<void> _refreshPlayback() async {

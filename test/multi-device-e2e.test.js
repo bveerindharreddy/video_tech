@@ -1,3 +1,14 @@
+// Keep this integration suite hermetic, just like smoke.test.js.  It used to
+// read the developer default database before the test environment was set,
+// which made `npm test` depend on a local `vivent` Postgres role.
+process.env.DATABASE_URL =
+  process.env.TEST_DATABASE_URL || 'postgres://localhost:5432/vivent_test';
+process.env.REDIS_URL = process.env.TEST_REDIS_URL || 'redis://localhost:6379/15';
+process.env.PORT = '0';
+process.env.NODE_ENV = 'test';
+process.env.BOOTSTRAP_PUBLISHER_API_KEY = 'test-publisher-key';
+process.env.ADMIN_TOKEN = 'test-admin-token';
+
 const test = require('node:test');
 const assert = require('node:assert');
 const db = require('../src/db');
@@ -7,23 +18,24 @@ const { start } = require('../server');
 const { hashApiKey } = require('../src/eventIds');
 
 let server;
-const API = `http://localhost:${config.port}`;
+let apiBaseUrl;
 
 test.before(async () => {
   // Truncate tables for a fresh slate.
   await db.query(`TRUNCATE events, publishers, event_sources, stream_sessions, event_guests, chat_messages, event_access RESTART IDENTITY CASCADE`);
   server = await start();
+  apiBaseUrl = `http://127.0.0.1:${server.address().port}`;
   await new Promise(r => setTimeout(r, 100));
 });
 
 test.after(async () => {
-  server.close();
+  server?.close();
   await redis.client.quit().catch(() => {});
   await db.pool.end().catch(() => {});
 });
 
 async function apiCall(method, path, body, token) {
-  const response = await fetch(`${API}${path}`, {
+  const response = await fetch(`${apiBaseUrl}${path}`, {
     method,
     headers: {
       'Content-Type': 'application/json',
@@ -77,21 +89,28 @@ test('multi-device end-to-end: create event, add cameras, simulate ingest from 3
   assert.equal(sourcesResp.count, 4, 'should have 4 sources: primary + 3');
   assert.equal(sourcesResp.liveCount, 0, 'no cameras live yet');
 
+  // A second browser/phone signals against its own feed rather than
+  // colliding with the primary stream name.
+  await assert.rejects(
+    apiCall('POST', `/api/v1/events/${eventId}/sources/${stage.id}/webrtc/offer`, { sdp: 'invalid' }, publisherToken),
+    /valid SDP offer/
+  );
+
   // Step 5: Simulate 3 camera publishes via the webhook
   const sources = [
-    { name: 'Primary (Main)', ingestName: eventId, label: 'Main' },
-    { name: 'Stage camera', ingestName: stage.ingestName, label: 'Stage' },
-    { name: 'Bride camera', ingestName: bride.ingestName, label: 'Bride' }
+    { name: 'Primary (Main)', ingestName: eventId, streamKey: eventResp.streamKey, label: 'Main' },
+    { name: 'Stage camera', ingestName: stage.ingestName, streamKey: stage.streamKey, label: 'Stage' },
+    { name: 'Bride camera', ingestName: bride.ingestName, streamKey: bride.streamKey, label: 'Bride' }
   ];
 
   for (const source of sources) {
     // Simulate on_publish from SRS
-    const hookResp = await fetch(`${API}/hooks/srs/on_publish`, {
+    const hookResp = await fetch(`${apiBaseUrl}/hooks/srs/on_publish`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         stream: source.ingestName,
-        param: `?key=${config.bootstrapPublisher.apiKey}`,
+        param: `?key=${source.streamKey}`,
         ip: '10.0.0.5',
         client_id: `client_${source.label}`
       })
@@ -112,7 +131,7 @@ test('multi-device end-to-end: create event, add cameras, simulate ingest from 3
   console.log(`  ✓ Event live with ${sourcesAfterPublish.liveCount}/${sourcesAfterPublish.count} cameras publishing`);
 
   // Step 7: Verify admin can see per-camera health in the report
-  const adminReport = await apiCall('GET', `/api/v1/admin/events/${eventId}/report`, null, null);
+  const adminReport = await apiCall('GET', `/api/v1/admin/events/${eventId}/report`, null, config.adminToken);
   assert(Array.isArray(adminReport.sources), 'report should include sources array');
   assert(adminReport.sources.length >= 3, 'report should show all cameras');
   const liveInReport = adminReport.sources.filter(s => s.live).length;
@@ -135,7 +154,7 @@ test('multi-device end-to-end: create event, add cameras, simulate ingest from 3
   assert.equal(reEnabled.recordingEnabled, true, 'recording should be re-enabled');
 
   // Step 9: Simulate unpublish from one camera (e.g., battery died)
-  await fetch(`${API}/hooks/srs/on_unpublish`, {
+  await fetch(`${apiBaseUrl}/hooks/srs/on_unpublish`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ stream: bride.ingestName })
@@ -152,12 +171,12 @@ test('multi-device end-to-end: create event, add cameras, simulate ingest from 3
   console.log(`  ✓ Event stayed live: ${sourcesAfterUnpublish.liveCount}/4 cameras still publishing`);
 
   // Step 11: Bride camera reconnects
-  const hookResp = await fetch(`${API}/hooks/srs/on_publish`, {
+  const hookResp = await fetch(`${apiBaseUrl}/hooks/srs/on_publish`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       stream: bride.ingestName,
-      param: `?key=${config.bootstrapPublisher.apiKey}`,
+      param: `?key=${bride.streamKey}`,
       ip: '10.0.0.5',
       client_id: 'client_bride_reconnect'
     })
