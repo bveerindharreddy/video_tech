@@ -1,0 +1,7 @@
+# Optional LAN demo addition: serves the locally built Android installer.
+services:
+  api:
+    environment:
+      PUBLIC_REGISTRATION: "false"
+    volumes:
+      - ./mobile/vivent_mobile/build/app/outputs/flutter-apk:/app/public/downloads:ro

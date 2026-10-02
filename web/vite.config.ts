@@ -6,6 +6,6 @@ export default defineConfig({
   server: {
     host: "0.0.0.0",
     port: 5173,
-    proxy: { "/api": "http://localhost:3000", "/hooks": "http://localhost:3000", "/watch.html": "http://localhost:3000" }
+    proxy: { "/vendor": "http://localhost:3000", "/api": "http://localhost:3000", "/hooks": "http://localhost:3000", "/watch.html": "http://localhost:3000", "/rsvp.html": "http://localhost:3000", "/theme.css": "http://localhost:3000" }
   }
 });

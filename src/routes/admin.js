@@ -2,6 +2,7 @@ const express = require('express');
 const db = require('../db');
 const redis = require('../redis');
 const config = require('../config');
+const stopEvent = require('../stopEvent');
 const asyncHandler = require('../asyncHandler');
 const { requireAdmin } = require('../auth');
 const { normalizeEventId } = require('../eventIds');
@@ -23,7 +24,54 @@ function readReason(body, fallback) {
 }
 
 const router = express.Router();
+const { verifyPassword, hashPassword } = require('../passwords');
+const { authTokenLimiter } = require('../rateLimit');
+const { randomBytes } = require('node:crypto');
+const { hashApiKey } = require('../eventIds');
+router.post('/login', authTokenLimiter, asyncHandler(async (req, res) => {
+  const { email, password } = req.body || {};
+  if (typeof email !== 'string' || email.length > 254 || typeof password !== 'string' || password.length > 128) return res.status(400).json({ error: 'Email and password required' });
+  const { rows } = await db.query('SELECT * FROM administrators WHERE email=$1', [email.trim().toLowerCase()]);
+  const valid = await verifyPassword(password, rows[0]?.password_hash);
+  if (!valid || !rows[0] || rows[0].disabled) return res.status(401).json({ error: 'Email or password is incorrect' });
+  const token = require('jsonwebtoken').sign({ sub: String(rows[0].id), role: 'super_admin' }, config.jwtSecret, { expiresIn: '2h' });
+  await logAction(rows[0].email, 'admin_login', String(rows[0].id));
+  res.json({ token, name: rows[0].name });
+}));
 router.use(requireAdmin);
+router.get('/me', (req, res) => res.json({ name: req.administrator?.name || 'Service administrator' }));
+router.post('/publishers', asyncHandler(async (req, res) => {
+  const { name, email, password } = req.body || {};
+  const checked = cleanString(name, { fieldName: 'name', max: 200 });
+  if (checked.error || typeof email !== 'string' || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || typeof password !== 'string' || password.length < 12 || password.length > 128) return res.status(400).json({ error: 'Enter a name, valid email and password of 12–128 characters' });
+  try {
+    const { rows } = await db.query('INSERT INTO publishers(name,email,password_hash,api_key_hash) VALUES($1,$2,$3,$4) RETURNING id,name,email', [checked.value, email.trim().toLowerCase(), await hashPassword(password), hashApiKey(randomBytes(32).toString('hex'))]);
+    await logAction(req.adminActor, 'create_account', String(rows[0].id));
+    res.status(201).json({ publisher: rows[0] });
+  } catch (error) { if (error.code === '23505') return res.status(409).json({ error: 'Email already exists' }); throw error; }
+}));
+router.param('id', (req, res, next, id) => /^\d+$/.test(id) ? next() : res.status(400).json({ error: 'Invalid account ID' }));
+router.delete('/publishers/:id', asyncHandler(async (req, res) => {
+  const { rows } = await db.query("UPDATE publishers SET banned=TRUE, banned_reason='Account deleted', deleted_at=NOW(), password_hash=NULL WHERE id=$1 AND deleted_at IS NULL RETURNING id", [req.params.id]);
+  if (!rows[0]) return res.status(404).json({ error: 'Account not found' });
+  const events = await disablePublisherEvents(req.params.id);
+  await logAction(req.adminActor, 'delete_account', req.params.id, 'Credentials removed; event and audit history retained');
+  res.json({ deleted: true, endedEvents: events });
+}));
+router.get('/devices', asyncHandler(async (req, res) => {
+  const { rows } = await db.query(`SELECT d.id,d.event_id,d.source_id,d.label,d.device_name,d.last_seen_at,d.revoked,e.title,e.state,p.name AS owner,
+    (d.last_seen_at > NOW() - INTERVAL '35 seconds' AND NOT d.revoked AND NOT p.banned AND e.state <> 'ended') AS connected
+    FROM event_devices d JOIN events e ON e.event_id=d.event_id JOIN publishers p ON p.id=e.publisher_id
+    ORDER BY d.last_seen_at DESC NULLS LAST LIMIT 200`);
+  res.json({ devices: await Promise.all(rows.map(async row => ({ ...row, live: (await redis.liveSourceIds(row.event_id)).map(String).includes(String(row.source_id)) }))) });
+}));
+async function disablePublisherEvents(id) {
+  const { rows } = await db.query("UPDATE events SET state='ended', terminated=TRUE, terminated_reason='Account disabled by administrator', ended_at=COALESCE(ended_at,NOW()) WHERE publisher_id=$1 AND state <> 'ended' RETURNING event_id", [id]);
+  await db.query('UPDATE event_access SET revoked=TRUE WHERE event_id IN (SELECT event_id FROM events WHERE publisher_id=$1)', [id]);
+  await db.query('UPDATE event_devices SET revoked=TRUE, session_id=NULL WHERE event_id IN (SELECT event_id FROM events WHERE publisher_id=$1)', [id]);
+  for (const row of rows) await stopEvent(row.event_id);
+  return rows.map(row => row.event_id);
+}
 
 // Average delivered bitrate used for egress estimates, in megabits per second.
 const ASSUMED_BITRATE_MBPS = Number(process.env.ASSUMED_BITRATE_MBPS || 3);
@@ -35,21 +83,8 @@ async function logAction(actor, action, target, reason) {
   );
 }
 
-// Force-disconnects an active publisher through the media server's own API.
-// Best effort: the DB state change is authoritative, the kick is a courtesy.
-async function kickPublisher(srsClientId) {
-  if (!srsClientId) return { kicked: false, reason: 'no active ingest client' };
-  try {
-    const response = await fetch(`${config.srsApiUrl}/api/v1/clients/${srsClientId}`, {
-      method: 'DELETE'
-    });
-    return { kicked: response.ok, status: response.status };
-  } catch (error) {
-    return { kicked: false, reason: error.message };
-  }
-}
-
 router.get('/overview', asyncHandler(async (req, res) => {
+  const liveIds = await redis.liveEventIds();
   const { rows: counts } = await db.query(
     `SELECT
        COUNT(*)::int AS total,
@@ -61,7 +96,6 @@ router.get('/overview', asyncHandler(async (req, res) => {
      FROM events`
   );
 
-  const liveIds = await redis.liveEventIds();
   const viewerCounts = await Promise.all(liveIds.map((id) => redis.viewerCount(id)));
   const concurrentViewers = viewerCounts.reduce((sum, value) => sum + value, 0);
 
@@ -80,7 +114,8 @@ router.get('/overview', asyncHandler(async (req, res) => {
 
 router.get('/events', asyncHandler(async (req, res) => {
   const state = req.query.state;
-  const limit = Math.min(Number(req.query.limit) || 50, 200);
+  const limit = req.query.limit === undefined ? 50 : Number(req.query.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) return res.status(400).json({ error: 'Limit must be between 1 and 200' });
 
   const { rows } = state
     ? await db.query(
@@ -143,18 +178,7 @@ router.post('/events/:eventId/terminate', asyncHandler(async (req, res) => {
     return res.status(404).json({ error: 'Event not found' });
   }
 
-  const { rows: sessions } = await db.query(
-    `SELECT srs_client_id FROM stream_sessions
-      WHERE event_id = $1 AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1`,
-    [eventId]
-  );
-
-  const kick = await kickPublisher(sessions[0]?.srs_client_id);
-  await db.query(
-    'UPDATE stream_sessions SET ended_at = NOW() WHERE event_id = $1 AND ended_at IS NULL',
-    [eventId]
-  );
-  await redis.markOffline(eventId);
+  const kick = await stopEvent(eventId);
   await logAction(req.adminActor, 'terminate_event', eventId, reason);
 
   return res.json({ eventId, terminated: true, reason, ingestDisconnect: kick });
@@ -275,7 +299,7 @@ router.get('/events/:eventId/report', asyncHandler(async (req, res) => {
 
 router.get('/publishers', asyncHandler(async (req, res) => {
   const { rows } = await db.query(
-    `SELECT p.id, p.name, p.banned, p.banned_reason, p.created_at,
+    `SELECT p.id, p.name, p.email, p.deleted_at, p.banned, p.banned_reason, p.created_at,
             COUNT(e.id)::int AS event_count
        FROM publishers p LEFT JOIN events e ON e.publisher_id = p.id
       GROUP BY p.id ORDER BY p.created_at`
@@ -290,44 +314,22 @@ router.post('/publishers/:id/ban', asyncHandler(async (req, res) => {
   }
   const reason = reasonCheck.value;
   const { rows } = await db.query(
-    'UPDATE publishers SET banned = TRUE, banned_reason = $2 WHERE id = $1 RETURNING id, name, banned',
+    'UPDATE publishers SET banned = TRUE, banned_reason = $2 WHERE id = $1 AND deleted_at IS NULL RETURNING id, name, banned',
     [req.params.id, reason]
   );
   if (!rows[0]) {
     return res.status(404).json({ error: 'Publisher not found' });
   }
 
-  // A ban only bites on the next publish attempt unless in-flight streams are
-  // closed too, so terminate whatever that publisher currently has live.
-  const { rows: live } = await db.query(
-    `SELECT e.event_id, s.srs_client_id
-       FROM events e LEFT JOIN stream_sessions s
-         ON s.event_id = e.event_id AND s.ended_at IS NULL
-      WHERE e.publisher_id = $1 AND e.state = 'live'`,
-    [req.params.id]
-  );
-
-  for (const row of live) {
-    await kickPublisher(row.srs_client_id);
-    await db.query(
-      `UPDATE events SET state = 'ended', ended_at = COALESCE(ended_at, NOW())
-        WHERE event_id = $1`,
-      [row.event_id]
-    );
-    await db.query(
-      'UPDATE stream_sessions SET ended_at = NOW() WHERE event_id = $1 AND ended_at IS NULL',
-      [row.event_id]
-    );
-    await redis.markOffline(row.event_id);
-  }
+  const endedEvents = await disablePublisherEvents(req.params.id);
 
   await logAction(req.adminActor, 'ban_publisher', String(req.params.id), reason);
-  return res.json({ publisher: rows[0], reason, endedEvents: live.map((row) => row.event_id) });
+  return res.json({ publisher: rows[0], reason, endedEvents });
 }));
 
 router.post('/publishers/:id/unban', asyncHandler(async (req, res) => {
   const { rows } = await db.query(
-    'UPDATE publishers SET banned = FALSE, banned_reason = NULL WHERE id = $1 RETURNING id, name, banned',
+    'UPDATE publishers SET banned = FALSE, banned_reason = NULL WHERE id = $1 AND deleted_at IS NULL RETURNING id, name, banned',
     [req.params.id]
   );
   if (!rows[0]) {

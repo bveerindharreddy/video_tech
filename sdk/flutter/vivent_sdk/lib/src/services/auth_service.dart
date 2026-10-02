@@ -9,6 +9,28 @@ class AuthService {
   final ViventHttpClient _http;
   AuthService(this._http);
 
+  Future<ViventPublisherSession> signIn(
+      {required String email, required String password}) async {
+    final response = await _http
+        .post('/auth/login', body: {'email': email, 'password': password});
+    final session =
+        ViventPublisherSession.fromJson(Map<String, dynamic>.from(response));
+    _http.setToken(session.token);
+    return session;
+  }
+
+  Future<ViventPublisherSession> register(
+      {required String name,
+      required String email,
+      required String password}) async {
+    final response = await _http.post('/auth/register',
+        body: {'name': name, 'email': email, 'password': password});
+    final session =
+        ViventPublisherSession.fromJson(Map<String, dynamic>.from(response));
+    _http.setToken(session.token);
+    return session;
+  }
+
   /// `POST /auth/token` — the host's app key, issued out of band when the
   /// publisher account is provisioned. A banned publisher gets 403.
   Future<ViventPublisherSession> signInWithApiKey(String apiKey) async {

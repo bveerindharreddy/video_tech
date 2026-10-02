@@ -3,6 +3,7 @@ const path = require('path');
 const config = require('./src/config');
 const db = require('./src/db');
 const redis = require('./src/redis');
+const recording = require('./src/recording');
 const { hashApiKey } = require('./src/eventIds');
 
 const authRoutes = require('./src/routes/auth');
@@ -17,14 +18,42 @@ const sourceRoutes = require('./src/routes/sources');
 
 const app = express();
 
-app.set('trust proxy', true);
+// Trust only explicitly configured proxy addresses, never arbitrary forwarded IPs.
+app.set('trust proxy', process.env.TRUST_PROXY ? process.env.TRUST_PROXY.split(',').map(value => value.trim()) : process.env.TRUST_PROXY_HOPS === '1' ? 1 : false);
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Referrer-Policy', 'no-referrer');
+  res.set('X-Frame-Options', 'DENY');
+  if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store');
+  next();
+});
+const corsOrigins = new Set((process.env.CORS_ORIGINS || '').split(',').map(value => value.trim()).filter(Boolean));
+app.use('/api', (req, res, next) => {
+  const origin = req.get('origin');
+  if (origin && corsOrigins.has(origin)) {
+    res.set('Access-Control-Allow-Origin', origin);
+    res.vary('Origin');
+    res.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    res.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    if (req.method === 'OPTIONS') return res.sendStatus(204);
+  } else if (req.method === 'OPTIONS') {
+    return res.status(403).json({ error: 'Origin is not allowed' });
+  }
+  next();
+});
 app.use(express.json({ limit: '100kb' }));
 // Celebration OS is the single web client. The viewer/invitation routes in
 // public remain part of that web product while their React screens are phased in.
 app.use(express.static(path.join(__dirname, 'web', 'dist')));
 app.use(express.static(path.join(__dirname, 'public')));
+app.get('/vendor/hls.min.js', (req, res) => res.sendFile(path.join(__dirname, 'web', 'node_modules', 'hls.js', 'dist', 'hls.min.js')));
 
+app.get('/vendor/livekit-client.umd.js', (req, res) => res.sendFile(path.join(__dirname, 'web', 'node_modules', 'livekit-client', 'dist', 'livekit-client.umd.js')));
+app.get('/api/v1/config', (req, res) => res.json({ mediaProvider: process.env.MEDIA_PROVIDER || 'srs', recordingAvailable: process.env.MEDIA_PROVIDER !== 'livekit', publicWebUrl: config.publicWebUrl, registrationEnabled: process.env.PUBLIC_REGISTRATION !== 'false' }));
 app.use('/api/v1/auth', authRoutes);
+app.use('/api/v1/device', require('./src/routes/devices').device);
+app.use('/api/v1/events/:eventId/devices', require('./src/routes/devices').manage);
 app.use('/api/v1/events', eventRoutes);
 app.use('/api/v1/events/:eventId/guests', guestRoutes);
 app.use('/api/v1/events/:eventId/chat', chatRoutes);
@@ -34,7 +63,15 @@ app.use('/api/v1/rsvp', rsvpRoutes);
 app.use('/api/v1/admin', adminRoutes);
 // Called by the media server, not by clients. Keep it off the public API path
 // and firewalled to the media server's address in production.
-app.use('/hooks/srs', hookRoutes);
+const hookCidrs = process.env.HOOK_ALLOWED_CIDRS;
+const allowedHookAddress = hookCidrs ? require('proxy-addr').compile(hookCidrs.split(',').map(value => value.trim())) : null;
+app.use('/hooks/srs', (req, res, next) => {
+  if (process.env.MEDIA_PROVIDER === 'livekit') return res.sendStatus(404);
+  if (allowedHookAddress && !allowedHookAddress(req.socket.remoteAddress, 0)) {
+    return res.status(403).json({ code: 1, error: 'Media server access only' });
+  }
+  next();
+}, hookRoutes);
 
 app.get('/health', async (req, res) => {
   const checks = { postgres: 'down', redis: 'down' };
@@ -43,14 +80,14 @@ app.get('/health', async (req, res) => {
     await db.query('SELECT 1');
     checks.postgres = 'up';
   } catch (error) {
-    checks.postgresError = error.message;
+
   }
 
   try {
     await redis.client.ping();
     checks.redis = 'up';
   } catch (error) {
-    checks.redisError = error.message;
+
   }
 
   const healthy = checks.postgres === 'up' && checks.redis === 'up';
@@ -61,6 +98,8 @@ app.get('/health', async (req, res) => {
     timestamp: new Date().toISOString()
   });
 });
+
+app.get(['/camera', '/admin'], (req, res) => res.sendFile(path.join(__dirname, 'web', 'dist', 'index.html')));
 
 app.use((req, res) => res.status(404).json({ error: 'Not found' }));
 
@@ -94,21 +133,25 @@ async function seedBootstrapPublisher() {
 }
 
 async function start() {
+  if (config.nodeEnv === 'production') {
+    if (process.env.MEDIA_PROVIDER !== 'livekit' && !allowedHookAddress) throw new Error('Set HOOK_ALLOWED_CIDRS to the media server network addresses before production startup.');
+    const insecure = [
+      config.jwtSecret.startsWith('dev-only') || config.jwtSecret.length < 32,
+      config.adminToken.startsWith('dev-only') || config.adminToken.length < 32,
+      config.bootstrapPublisher.apiKey.startsWith('dev-only') || config.bootstrapPublisher.apiKey.length < 32
+    ];
+    if (insecure.some(Boolean)) {
+      throw new Error('Refusing to start in production with default or short secrets (minimum 32 characters). Set JWT_SECRET, ADMIN_TOKEN and BOOTSTRAP_PUBLISHER_API_KEY.');
+    }
+  }
+
+  if (process.env.MEDIA_PROVIDER === 'livekit' && (!process.env.LIVEKIT_URL || !process.env.LIVEKIT_API_KEY || !process.env.LIVEKIT_API_SECRET)) throw new Error('LiveKit URL and server credentials are required');
   await db.waitForConnection();
   await db.migrate();
   await redis.client.connect();
   await seedBootstrapPublisher();
+  await require('./src/bootstrapAdmin')();
 
-  if (config.nodeEnv === 'production') {
-    const insecure = [
-      config.jwtSecret.startsWith('dev-only'),
-      config.adminToken.startsWith('dev-only'),
-      config.bootstrapPublisher.apiKey.startsWith('dev-only')
-    ];
-    if (insecure.some(Boolean)) {
-      throw new Error('Refusing to start in production with default dev secrets. Set JWT_SECRET, ADMIN_TOKEN and BOOTSTRAP_PUBLISHER_API_KEY.');
-    }
-  }
 
   const server = app.listen(config.port, () => {
     console.log(`[boot] control plane listening on http://localhost:${config.port}`);
@@ -116,7 +159,7 @@ async function start() {
     console.log(`[boot] srt ingest  srt://${config.ingest.srtHost}:${config.ingest.srtPort}`);
   });
 
-  // Retention cleanup: delete expired recordings daily. Runs in the background
+  // Retention cleanup: delete expired recording directories daily. Runs in the background
   // on a 24-hour cycle, starting 10 seconds after boot (so short-lived dev
   // instances still clean up, but prod has time to boot fully first).
   async function cleanupExpiredRecordings() {
@@ -124,16 +167,14 @@ async function start() {
       const { rows } = await db.query(`
         SELECT event_id, retention_days, ended_at
           FROM events
-         WHERE recording_enabled = true AND ended_at IS NOT NULL
+         WHERE ended_at IS NOT NULL
            AND ended_at < NOW() - INTERVAL '1 day' * retention_days
          LIMIT 100
       `);
 
       if (rows.length > 0) {
         console.log(`[retention] found ${rows.length} expired events eligible for deletion`);
-        // TODO: call SRS HTTP API to delete recordings for these event_ids
-        // For now, just log them. Production will batch-call:
-        // DELETE /api/v1/stream/{eventId} on SRS
+        for (const row of rows) recording.removeExpired(row.event_id);
       }
     } catch (error) {
       console.error('[retention] cleanup failed:', error.message);

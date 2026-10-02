@@ -1,0 +1,52 @@
+import { test, expect } from '@playwright/test';
+
+test('host signup, event creation, two device invitations, persistence and revocation', async ({ page, browser, request }) => {
+  const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New here? Create an account' }).click();
+  await page.getByLabel('Your name').fill('Acceptance host');
+  await page.getByLabel('Email', { exact: true }).fill(`host-${Date.now()}@example.test`);
+  await page.getByLabel('Password', { exact: true }).fill('A strong password for tests!');
+  await page.getByRole('button', { name: 'Create account', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Your events', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Create event', exact: true }).click();
+  await page.getByLabel('Event title').fill('Summer celebration');
+  await page.getByLabel('Host name', { exact: true }).fill('Acceptance host');
+  await page.getByRole('button', { name: 'Create event & connect devices' }).click();
+  await expect(page.getByRole('heading', { name: 'Summer celebration', exact: true })).toBeVisible();
+  await page.getByLabel('Camera name', { exact: true }).fill('Stage phone');
+  await page.getByRole('button', { name: 'Create camera invitation' }).click();
+  const firstLink = await page.getByLabel('Camera invitation link').inputValue();
+  await page.getByLabel('Camera name', { exact: true }).fill('Entrance laptop');
+  await page.getByRole('button', { name: 'Create camera invitation' }).click();
+  await expect(page.getByText('Entrance laptop · one device only')).toBeVisible();
+  const secondLink = await page.getByLabel('Camera invitation link').inputValue();
+  expect(secondLink).not.toBe(firstLink);
+  const context1 = await browser.newContext(); const context2 = await browser.newContext();
+  const camera1 = await context1.newPage(); const camera2 = await context2.newPage();
+  for (const [camera, link, name] of [[camera1, firstLink, 'Phone one'], [camera2, secondLink, 'Laptop two']] as const) {
+    await camera.goto(link); await camera.getByLabel('Device name').fill(name);
+    await camera.getByRole('button', { name: 'Connect this device', exact: true }).click();
+    await expect(camera.getByRole('button', { name: 'Start camera', exact: true })).toBeDisabled();
+  }
+  await expect(page.locator('.studio-stats article').first().locator('strong')).toHaveText('2', { timeout: 10000 });
+  await page.getByRole('button', { name: 'Start event', exact: true }).click();
+  await expect(camera1.getByRole('button', { name: 'Start camera', exact: true })).toBeEnabled({ timeout: 15000 });
+  await page.getByRole('button', { name: 'Guests', exact: true }).click();
+  await page.getByLabel('Guest name').fill('Persistent guest'); await page.getByRole('button', { name: 'Add guest' }).click();
+  await expect(page.getByText('Persistent guest', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await page.getByLabel('Message', { exact: true }).fill('Welcome everyone'); await page.getByRole('button', { name: 'Send message' }).click();
+  await expect(page.getByText('Welcome everyone', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Live studio', exact: true }).click();
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('.camera-card').filter({ hasText: 'Stage phone' }).getByRole('button', { name: 'Revoke camera access' }).click();
+  await expect(camera1.getByRole('alert')).toContainText('revoked', { timeout: 15000 });
+  await expect(camera2.getByRole('button', { name: 'Start camera', exact: true })).toBeEnabled();
+  await page.setViewportSize({ width: 1440, height: 1000 }); await page.screenshot({ path: 'test-results/studio-desktop.png', fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 }); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true); await page.screenshot({ path: 'test-results/studio-mobile.png', fullPage: true });
+  await page.reload(); await expect(page.getByRole('heading', { name: 'Your events' })).toBeVisible();
+  await page.getByRole('button', { name: 'Sign out' }).click(); await expect(page.getByRole('heading', { name: 'Sign in to your studio' })).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('vivent:token'))).toBeNull(); expect(errors).toEqual([]);
+  await context1.close(); await context2.close();
+});

@@ -2,6 +2,7 @@ import 'package:http/http.dart' as http;
 
 import 'http_client.dart';
 import 'services/auth_service.dart';
+import 'services/devices_service.dart';
 import 'services/chat_service.dart';
 import 'services/events_service.dart';
 import 'services/guests_service.dart';
@@ -30,6 +31,7 @@ class ViventClient {
   final String baseUrl;
   final ViventHttpClient _http;
 
+  late final DevicesService devices = DevicesService(_http);
   late final AuthService auth = AuthService(_http);
   late final EventsService events = EventsService(_http);
   late final GuestsService guests = GuestsService(_http);
@@ -47,6 +49,12 @@ class ViventClient {
               : baseUrl,
           client: httpClient,
         );
+
+  /// Whether this server allows hosts to create their own accounts.
+  Future<bool> registrationEnabled() async {
+    final config = await _http.get('/config');
+    return config is Map && config['registrationEnabled'] == true;
+  }
 
   /// The current bearer token, if signed in. Persist it (secure storage) to
   /// survive an app restart and restore it with `auth.restore`.

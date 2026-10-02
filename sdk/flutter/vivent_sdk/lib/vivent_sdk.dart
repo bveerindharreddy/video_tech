@@ -12,3 +12,5 @@ export 'src/services/events_service.dart';
 export 'src/services/guests_service.dart';
 export 'src/viewer_session.dart';
 export 'src/vivent_client.dart';
+
+export 'src/services/devices_service.dart';

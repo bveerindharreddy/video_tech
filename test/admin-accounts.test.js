@@ -1,0 +1,42 @@
+process.env.DATABASE_URL = process.env.TEST_DATABASE_URL || 'postgres://localhost:5432/vivent_test';
+process.env.REDIS_URL = process.env.TEST_REDIS_URL || 'redis://localhost:6379/15';
+process.env.NODE_ENV = 'test'; process.env.PORT = '0'; process.env.PUBLIC_REGISTRATION = 'false';
+const test = require('node:test'); const assert = require('node:assert/strict');
+const { start } = require('../server'); const db = require('../src/db'); const redis = require('../src/redis');
+const { hashPassword } = require('../src/passwords');
+let server, origin;
+async function api(path, token, method='GET', body) {
+ const r=await fetch(`${origin}/api/v1${path}`, { method, headers:{'Content-Type':'application/json', ...(token?{Authorization:`Bearer ${token}`}:{})}, body:body?JSON.stringify(body):undefined });
+ return {status:r.status,body:await r.json()};
+}
+test.before(async()=>{server=await start();origin=`http://127.0.0.1:${server.address().port}`;});
+test.after(async()=>{await new Promise(r=>server.close(r));await redis.client.quit();await db.pool.end();});
+test('internal administrator lifecycle, account isolation and immediate revocation',async()=>{
+ const email=`admin-${Date.now()}@example.test`, password='Internal password 12456!';
+ const admin=(await db.query('INSERT INTO administrators(name,email,password_hash) VALUES($1,$2,$3) RETURNING id',['Operator',email,await hashPassword(password)])).rows[0];
+ assert.equal((await api('/auth/register',null,'POST',{name:'Blocked',email:'blocked@example.test',password})).status,403);
+ assert.equal((await api('/admin/overview')).status,401);
+ assert.equal((await api('/admin/login',null,'POST',{email,password:'wrong'})).status,401);
+ const login=await api('/admin/login',null,'POST',{email,password});assert.equal(login.status,200);const token=login.body.token;
+ const hostEmail=`managed-${Date.now()}@example.test`;
+ const created=await api('/admin/publishers',token,'POST',{name:'Managed host',email:hostEmail,password});assert.equal(created.status,201);const id=created.body.publisher.id;
+ const host=(await api('/auth/login',null,'POST',{email:hostEmail,password})).body.token;
+ assert.equal((await api('/admin/publishers',host)).status,403);
+ assert.equal((await api(`/admin/publishers/${id}`,host,'DELETE')).status,403);
+ const event=(await api('/events',host,'POST',{title:'Admin monitored event',hostName:'Host'})).body;
+ const invite=(await api(`/events/${event.eventId}/devices`,host,'POST',{label:'Phone'})).body;
+ const camera=(await api('/device/connect',null,'POST',{inviteToken:invite.inviteToken,deviceName:'Phone'})).body.token;
+ assert.equal((await api('/admin/devices',token)).body.devices.some(d=>d.event_id===event.eventId && d.connected),true);
+ assert.equal((await api(`/admin/publishers/${id}/ban`,token,'POST')).status,200);
+ assert.equal((await api('/auth/me',host)).status,403);
+ assert.equal((await api('/device/heartbeat',camera,'POST')).status,403);
+ assert.equal((await api(`/admin/publishers/${id}/unban`,token,'POST')).status,200);
+ assert.equal((await api('/auth/me',host)).status,200);
+ assert.equal((await api(`/admin/publishers/${id}`,token,'DELETE')).status,200);
+ assert.equal((await api('/auth/login',null,'POST',{email:hostEmail,password})).status,401);
+ assert.equal((await api(`/admin/publishers/${id}/unban`,token,'POST')).status,404);
+ assert.ok((await api('/admin/actions',token)).body.actions.some(a=>a.action==='delete_account'&&a.actor===email));
+ const accounts=(await api('/admin/publishers',token)).body.publishers;assert.equal(accounts.some(p=>p.password_hash||p.api_key_hash),false);
+ await db.query('UPDATE administrators SET disabled=TRUE WHERE id=$1',[admin.id]);
+ assert.equal((await api('/admin/overview',token)).status,401);
+});

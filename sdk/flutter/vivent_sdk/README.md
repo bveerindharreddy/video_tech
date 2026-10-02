@@ -226,3 +226,21 @@ flutter test test/live_test.dart \
 signed-URL/expiry path never runs. No media server is needed — the suite posts
 the `on_publish` hook itself, byte-for-byte what SRS sends, to flip the event
 live.
+
+### Host accounts and scoped device sessions
+
+`client.auth.register(name:, email:, password:)` and
+`client.auth.signIn(email:, password:)` replace the need for a shared publisher
+key in human-facing apps. Existing API-key authentication remains supported.
+
+Use `host.events.mine()` for the host's dashboard and
+`host.devices.invite(eventId, label)` for one-use camera invitations. A separate
+camera client calls `devices.connect(inviteToken:, deviceName:)`, sends
+`devices.heartbeat()` every ten seconds, and exchanges SDP through
+`devices.offer(sdp)`. The session returns ICE server configuration and its
+assigned source. `devices.stop()` stops just that feed. Stop local media on
+401/403 and when leaving the screen. Host clients can list/revoke devices.
+
+The `test/device_live_test.dart` suite can run against a real stack with
+`--dart-define=VIVENT_BASE_URL=http://localhost:3000`; it registers a test account
+and verifies pairing and revocation without an embedded publisher key.

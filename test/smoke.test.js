@@ -395,6 +395,10 @@ test('event chat: guest joins with the shared viewerId, posts, host moderates', 
   const messages = await api(`/api/v1/events/${event.eventId}/chat/messages`);
   assert.equal(messages.body.count, 1);
   assert.equal(messages.body.messages[0].id, messageId);
+  assert.equal(messages.body.messages[0].author.viewerId, undefined, 'public messages must never reveal posting credentials');
+  assert.equal((await api(`/api/v1/events/${event.eventId}/chat/messages?limit=-1`)).status, 400);
+  assert.equal((await api(`/api/v1/events/${event.eventId}/chat/messages?after=1.5`)).status, 400);
+  assert.equal((await api(`/api/v1/events/${event.eventId}/chat/messages?latest=true&limit=1`)).body.messages[0].id, messageId);
 
   const pin = await api(`/api/v1/events/${event.eventId}/chat/messages/${messageId}/pin`, {
     method: 'POST',
@@ -646,8 +650,9 @@ test('a multi-camera event ingests several named feeds at once', async () => {
 
   const guestViews = await api(`/api/v1/events/${multi.eventId}/views`);
   assert.equal(guestViews.status, 200);
-  assert.equal(guestViews.body.views.length, 3, 'guests can switch among every camera');
-  assert.equal(guestViews.body.views.every((view) => view.live && view.playback?.hls), true);
+  assert.equal(guestViews.body.views.length, 3, 'guest can see camera status');
+  assert.equal(guestViews.body.views.every((view) => view.live), true);
+  assert.equal(guestViews.body.views.filter((view) => view.playback?.hls).length, guestViews.body.views.filter(view => view.live).length, 'all live feeds have viewer-grid playback URLs');
   assert.equal(
     JSON.stringify(guestViews.body).includes('streamKey'),
     false,
@@ -803,6 +808,33 @@ test('an authorized cameraman manages the feeds, a photographer cannot', async (
   assert.equal(denied.body.requiredPermission, 'manage_stream');
 });
 
+test('ending an event disconnects every camera and denies reconnects', async () => {
+  const config = require('../src/config');
+  const http = require('node:http');
+  const disconnected = [];
+  const mediaServer = http.createServer((req, res) => { disconnected.push(req.url); res.end('{}'); });
+  await new Promise(resolve => mediaServer.listen(0, '127.0.0.1', resolve));
+  const previous = config.srsApiUrl;
+  config.srsApiUrl = `http://127.0.0.1:${mediaServer.address().port}`;
+  try {
+    const created = (await api('/api/v1/events', { method: 'POST', headers: asPublisher(), body: JSON.stringify({ title: 'End every camera', hostName: 'Host' }) })).body;
+    await api(`/api/v1/events/${created.eventId}/sources`, { method: 'POST', headers: asPublisher(), body: JSON.stringify({ label: 'Second camera' }) });
+    const feeds = (await api(`/api/v1/events/${created.eventId}/sources?credentials=true`, { headers: asPublisher() })).body.sources;
+    for (const feed of feeds) {
+      assert.equal((await api('/hooks/srs/on_publish', { method: 'POST', body: JSON.stringify({ stream: feed.ingestName, param: `?key=${feed.streamKey}`, client_id: `camera-${feed.id}` }) })).body.code, 0);
+    }
+    const ended = await api(`/api/v1/events/${created.eventId}/end`, { method: 'POST', headers: asPublisher() });
+    assert.equal(ended.status, 200);
+    assert.equal(ended.body.ingestDisconnect.allDisconnected, true);
+    assert.equal(disconnected.length, feeds.length);
+    assert.equal((await api('/hooks/srs/on_play', { method: 'POST', body: JSON.stringify({ stream: feeds[0].ingestName }) })).body.code, 1, 'ended events deny new playback');
+    assert.deepEqual(await redis.liveSourceIds(created.eventId), []);
+    const open = await db.query('SELECT id FROM stream_sessions WHERE event_id = $1 AND ended_at IS NULL', [created.eventId]);
+    assert.equal(open.rows.length, 0);
+    assert.equal((await api('/hooks/srs/on_publish', { method: 'POST', body: JSON.stringify({ stream: feeds[0].ingestName, param: `?key=${feeds[0].streamKey}` }) })).body.code, 1);
+  } finally { config.srsApiUrl = previous; await new Promise(resolve => mediaServer.close(resolve)); }
+});
+
 test('terminating an event blocks any further ingest', async () => {
   const { body } = await api(`/api/v1/admin/events/${event.eventId}/terminate`, {
     method: 'POST',
@@ -831,7 +863,9 @@ test('banning a publisher ends its live events and blocks new tokens', async () 
     body: JSON.stringify({ reason: 'Test ban' })
   });
   assert.equal(body.publisher.banned, true);
-  assert.equal(body.endedEvents.length, 1, 'the SRT event was still live');
+  assert.ok(body.endedEvents.length >= 1, 'active and scheduled events are ended');
+  const remaining = await db.query("SELECT COUNT(*)::int AS count FROM events WHERE publisher_id=$1 AND state <> 'ended'", [publisherId]);
+  assert.equal(remaining.rows[0].count, 0);
 
   const rejected = await api('/api/v1/auth/token', {
     method: 'POST',

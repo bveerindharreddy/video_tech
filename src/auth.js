@@ -210,22 +210,30 @@ function requireEventPermission(permission) {
   });
 }
 
-function requireAdmin(req, res, next) {
+async function requireAdmin(req, res, next) {
   const token = bearerToken(req) || req.get('x-admin-token');
-  if (!token || !safeEqual(token, config.adminToken)) {
-    return res.status(401).json({ error: 'Admin token required' });
+  if (token && safeEqual(token, config.adminToken)) {
+    req.adminActor = 'service-admin';
+    return next();
   }
-  req.adminActor = req.get('x-admin-actor') || 'admin';
+  let claims;
+  try { claims = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] }); }
+  catch { return res.status(401).json({ error: 'Administrator sign-in required' }); }
+  if (claims.role !== 'super_admin') return res.status(403).json({ error: 'Administrator access required' });
+  const { rows } = await db.query('SELECT id,email,name FROM administrators WHERE id=$1 AND disabled=FALSE', [claims.sub]);
+  if (!rows[0]) return res.status(401).json({ error: 'Administrator access revoked' });
+  req.adminActor = rows[0].email;
+  req.administrator = rows[0];
   return next();
 }
 
 module.exports = {
   signPublisherToken,
   authenticateApiKey,
-  requirePublisher,
-  optionalPublisher,
+  requirePublisher: asyncHandler(requirePublisher),
+  optionalPublisher: asyncHandler(optionalPublisher),
   signEventAccessToken,
   authenticateAccessToken,
   requireEventPermission,
-  requireAdmin
+  requireAdmin: asyncHandler(requireAdmin)
 };

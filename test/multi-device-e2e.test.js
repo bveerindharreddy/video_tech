@@ -128,6 +128,17 @@ test('multi-device end-to-end: create event, add cameras, simulate ingest from 3
 
   const sourcesAfterPublish = await apiCall('GET', `/api/v1/events/${eventId}/sources`, null, publisherToken);
   assert.equal(sourcesAfterPublish.liveCount, 3, 'should have 3 live cameras');
+  const initialViews = await apiCall('GET', `/api/v1/events/${eventId}/views`);
+  assert.equal(Number(initialViews.programSourceId), Number(sourcesResp.sources.find(s => s.isPrimary).id));
+  const cut = await apiCall('PUT', `/api/v1/events/${eventId}/program`, { sourceId: stage.id }, publisherToken);
+  assert.equal(Number(cut.programSourceId), Number(stage.id));
+  const cutViews = await apiCall('GET', `/api/v1/events/${eventId}/views`);
+  assert.equal(Number(cutViews.programSourceId), Number(stage.id));
+  assert.equal(cutViews.views.filter(view => view.live).length, 3);
+  assert.equal(cutViews.views.filter(view => view.playback?.hls).length, cutViews.views.filter(view => view.live).length);
+  assert.equal(cutViews.views.find(view => Number(view.id) === Number(stage.id)).playback.hls.includes(stage.ingestName), true);
+  const selectedPlayback = await apiCall('GET', `/api/v1/events/${eventId}/playback`);
+  assert.equal(selectedPlayback.playback.hls.includes(stage.ingestName), true);
   console.log(`  ✓ Event live with ${sourcesAfterPublish.liveCount}/${sourcesAfterPublish.count} cameras publishing`);
 
   // Step 7: Verify admin can see per-camera health in the report
@@ -190,6 +201,13 @@ test('multi-device end-to-end: create event, add cameras, simulate ingest from 3
   const sourcesAfterReconnect = await apiCall('GET', `/api/v1/events/${eventId}/sources`, null, publisherToken);
   assert.equal(sourcesAfterReconnect.liveCount, 3, 'should have 3 live cameras again');
   console.log(`  ✓ All 3 cameras live again after reconnect`);
+
+  await fetch(`${apiBaseUrl}/hooks/srs/on_unpublish`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ stream: stage.ingestName })
+  });
+  const fallback = await apiCall('GET', `/api/v1/events/${eventId}/views`);
+  assert.equal(Number(fallback.programSourceId), Number(sourcesResp.sources.find(s => s.isPrimary).id), 'audience should fall back to main if selected camera drops');
 
   // Step 13: Verify role-based access: grant cameraman role to a delegate
   const delegateToken = await apiCall('POST', '/api/v1/auth/event-token', {

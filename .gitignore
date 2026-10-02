@@ -8,6 +8,7 @@
 node_modules/
 web/node_modules/
 web/dist/
+recordings/
 .next/
 out/
 dist/
@@ -16,3 +17,10 @@ dist/
 **/build/
 **/.gradle/
 android/local.properties
+web/test-results/
+web/playwright-report/
+web/media-test-results/
+test-results/
+
+web/cloud-test-results/
+cloud-test-results/

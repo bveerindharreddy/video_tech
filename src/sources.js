@@ -1,7 +1,7 @@
 const db = require('./db');
 const redis = require('./redis');
 const { newStreamKey, newSourceIngestName, normalizeStreamName } = require('./eventIds');
-const { ingestEndpoints } = require('./urls');
+const { ingestEndpoints, playbackUrls } = require('./urls');
 
 // Shared camera-feed lookups. The ingest hooks and the operator-facing source
 // routes both resolve feeds through here so there is one definition of what
@@ -81,7 +81,7 @@ function publicSource(row, { live = false, includeKey = false } = {}) {
   // The stream key is what a cameraman types into their encoder, so the
   // operator-facing routes disclose it deliberately.
   return includeKey
-    ? { ...base, streamKey: row.stream_key, ingest: ingestEndpoints(row.ingest_name, row.stream_key) }
+    ? { ...base, streamKey: row.stream_key, ingest: process.env.MEDIA_PROVIDER === 'livekit' ? null : ingestEndpoints(row.ingest_name, row.stream_key), playback: live ? playbackUrls(row.ingest_name) : null }
     : base;
 }
 

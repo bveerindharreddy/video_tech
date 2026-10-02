@@ -1,0 +1,52 @@
+# Testing stack only. Every service explicitly uses a free plan.
+services:
+  - type: web
+    name: vivent-test
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MEDIA_PROVIDER
+        value: livekit
+      - key: TRUST_PROXY_HOPS
+        value: '1'
+      - key: PUBLIC_REGISTRATION
+        value: 'false'
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_SSL
+        value: 'true'
+      - key: DATABASE_CA_CERT
+        sync: false
+      - key: DB_POOL_MAX
+        value: '3'
+      - key: REDIS_URL
+        fromService:
+          name: vivent-test-cache
+          type: keyvalue
+          property: connectionString
+      - key: LIVEKIT_URL
+        sync: false
+      - key: LIVEKIT_API_KEY
+        sync: false
+      - key: LIVEKIT_API_SECRET
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_TOKEN
+        generateValue: true
+      - key: BOOTSTRAP_PUBLISHER_API_KEY
+        generateValue: true
+      - key: INITIAL_ADMIN_EMAIL
+        sync: false
+      - key: INITIAL_ADMIN_PASSWORD
+        sync: false
+  - type: keyvalue
+    name: vivent-test-cache
+    plan: free
+    region: singapore
+    ipAllowList: []
+    maxmemoryPolicy: allkeys-lru

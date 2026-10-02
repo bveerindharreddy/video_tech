@@ -48,6 +48,9 @@ class ViventHttpClient {
   Future<dynamic> patch(String path, {Map<String, dynamic>? body}) =>
       _send('PATCH', _uri(path), body: body);
 
+  Future<dynamic> put(String path, {Map<String, dynamic>? body}) =>
+      _send('PUT', _uri(path), body: body);
+
   Future<dynamic> delete(String path, {Map<String, dynamic>? body}) =>
       _send('DELETE', _uri(path), body: body);
 
@@ -56,7 +59,7 @@ class ViventHttpClient {
     final req = http.Request(method, uri)..headers.addAll(_headers);
     if (body != null) req.body = jsonEncode(body);
 
-    final streamed = await _client.send(req);
+    final streamed = await _client.send(req).timeout(const Duration(seconds: 20));
     final res = await http.Response.fromStream(streamed);
 
     final decoded = res.body.isEmpty ? null : jsonDecode(res.body);

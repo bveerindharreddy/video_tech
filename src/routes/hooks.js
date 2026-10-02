@@ -1,10 +1,10 @@
 const express = require('express');
 const db = require('../db');
 const redis = require('../redis');
-const config = require('../config');
 const asyncHandler = require('../asyncHandler');
 const sources = require('../sources');
 const { normalizeStreamName } = require('../eventIds');
+const recording = require('../recording');
 
 const router = express.Router();
 
@@ -14,35 +14,6 @@ const deny = (res, reason) => {
   console.warn('[hooks] denied:', reason);
   return res.json({ code: 1, reason });
 };
-
-// Trigger SRS recording for a live stream. This is a fire-and-forget call
-// to the SRS HTTP API — if it fails, we log it but don't block the publish.
-async function triggerRecording(ingestName) {
-  try {
-    const url = `${config.srsApiUrl}/api/v1/stream/${encodeURIComponent(ingestName)}/record`;
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
-
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'start'
-        // SRS uses file path conventions; we rely on its default naming.
-      }),
-      signal: controller.signal
-    });
-    clearTimeout(timeoutId);
-
-    if (!response.ok) {
-      console.warn(`[recording] SRS returned ${response.status} for ${ingestName}`);
-    } else {
-      console.log(`[recording] started for ${ingestName}`);
-    }
-  } catch (error) {
-    console.warn(`[recording] failed to trigger for ${ingestName}:`, error.message);
-  }
-}
 
 function paramValue(param, name) {
   const query = String(param || '').replace(/^\?/, '');
@@ -121,9 +92,19 @@ router.post('/on_publish', asyncHandler(async (req, res) => {
   await db.query('UPDATE event_sources SET last_live_at = NOW() WHERE id = $1', [source.id]);
   await redis.markSourceLive(source.event_id, source.id, sessionRows[0].id);
 
-  // Fire-and-forget: trigger SRS recording if enabled.
-  if (recordingEnabled) {
-    triggerRecording(source.ingest_name);
+  // Pull each authorized feed into its own segmented recording. Wait briefly
+  // for SRS to accept the publish after this hook responds.
+  if (recordingEnabled && process.env.NODE_ENV !== 'test') {
+    setTimeout(async () => {
+      try {
+        const current = await sources.findByIngestName(source.ingest_name);
+        const sessionId = await redis.sessionIdForSource(source.event_id, source.id);
+        const { rows } = await db.query('SELECT recording_enabled FROM events WHERE event_id = $1', [source.event_id]);
+        if (current && !current.terminated && current.event_state === 'live' && rows[0]?.recording_enabled && String(sessionId) === String(sessionRows[0].id)) {
+          recording.start({ eventId: source.event_id, sourceId: source.id, ingestName: source.ingest_name });
+        }
+      } catch (error) { console.error('[recording] delayed start failed:', error.message); }
+    }, 1000).unref();
   }
 
   console.log(
@@ -145,11 +126,19 @@ router.post('/on_unpublish', asyncHandler(async (req, res) => {
 
   const source = await sources.findByIngestName(streamName);
   if (!source) return allow(res);
-
   const eventId = source.event_id;
   const peak = await redis.peakViewers(eventId);
-  const sessionId =
-    (await redis.sessionIdForSource(eventId, source.id)) || (await redis.currentSessionId(eventId));
+  const sessionId = await redis.sessionIdForSource(eventId, source.id);
+  const clientId = req.body?.client_id;
+  if (sessionId && clientId) {
+    const { rows } = await db.query('SELECT srs_client_id FROM stream_sessions WHERE id=$1', [sessionId]);
+    if (rows[0]?.srs_client_id && rows[0].srs_client_id !== String(clientId)) {
+      // A delayed stop for an old connection must not kill a reconnected feed.
+      await db.query('UPDATE stream_sessions SET ended_at=NOW() WHERE source_id=$1 AND srs_client_id=$2 AND ended_at IS NULL', [source.id, String(clientId)]);
+      return allow(res);
+    }
+  }
+  recording.stop(source.id);
 
   if (sessionId) {
     await db.query(
@@ -190,6 +179,8 @@ router.post('/on_play', asyncHandler(async (req, res) => {
 
   if (!source) return deny(res, `Unknown stream ${streamName}`);
   if (source.terminated) return deny(res, `Event ${source.event_id} was terminated`);
+  if (source.event_state === 'ended') return deny(res, `Event ${source.event_id} has ended`);
+  if (source.publisher_banned) return deny(res, `Publisher for ${source.event_id} is banned`);
 
   return allow(res);
 }));

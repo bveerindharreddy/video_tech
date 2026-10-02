@@ -71,6 +71,20 @@ CREATE INDEX IF NOT EXISTS event_sources_event_idx ON event_sources (event_id);
 CREATE UNIQUE INDEX IF NOT EXISTS event_sources_primary_idx
   ON event_sources (event_id) WHERE is_primary;
 
+-- The operator's selected audience feed. Null means choose the primary
+-- source when live, otherwise the first available live feed.
+ALTER TABLE events
+  ADD COLUMN IF NOT EXISTS program_source_id BIGINT REFERENCES event_sources(id) ON DELETE SET NULL;
+
+CREATE TABLE IF NOT EXISTS program_cuts (
+  id BIGSERIAL PRIMARY KEY,
+  event_id TEXT NOT NULL REFERENCES events(event_id) ON DELETE CASCADE,
+  source_id BIGINT NOT NULL REFERENCES event_sources(id) ON DELETE CASCADE,
+  actor TEXT NOT NULL,
+  selected_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS program_cuts_event_idx ON program_cuts(event_id, selected_at);
+
 -- Backfills a primary source for any event created before multi-camera ingest
 -- existed, so their encoders keep publishing to the same endpoint. Idempotent:
 -- schema.sql is re-applied on every boot.
@@ -203,3 +217,33 @@ CREATE TABLE IF NOT EXISTS event_access (
 );
 
 CREATE INDEX IF NOT EXISTS event_access_event_idx ON event_access (event_id);
+
+-- Human host accounts; existing API-key publishers remain compatible.
+ALTER TABLE publishers ADD COLUMN IF NOT EXISTS email TEXT;
+ALTER TABLE publishers ADD COLUMN IF NOT EXISTS password_hash TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS publishers_email_idx ON publishers (email) WHERE email IS NOT NULL;
+
+-- One invitation belongs to one camera. A one-time claim yields a scoped
+-- device session; it never grants event management or other cameras' keys.
+CREATE TABLE IF NOT EXISTS event_devices (
+  id BIGSERIAL PRIMARY KEY,
+  event_id TEXT NOT NULL REFERENCES events(event_id) ON DELETE CASCADE,
+  source_id BIGINT NOT NULL UNIQUE REFERENCES event_sources(id) ON DELETE CASCADE,
+  label TEXT NOT NULL,
+  invite_hash TEXT NOT NULL UNIQUE,
+  expires_at TIMESTAMPTZ NOT NULL DEFAULT NOW() + INTERVAL '24 hours',
+  claimed_at TIMESTAMPTZ,
+  session_id TEXT,
+  device_name TEXT,
+  last_seen_at TIMESTAMPTZ,
+  revoked BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS event_devices_event_idx ON event_devices(event_id);
+
+CREATE TABLE IF NOT EXISTS administrators (
+ id BIGSERIAL PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+ password_hash TEXT NOT NULL, disabled BOOLEAN NOT NULL DEFAULT FALSE,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE publishers ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;

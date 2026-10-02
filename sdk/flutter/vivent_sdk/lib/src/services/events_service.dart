@@ -29,6 +29,13 @@ class EventsService {
     return ViventEvent.fromJson(res as Map<String, dynamic>);
   }
 
+  Future<List<ViventEvent>> mine() async {
+    final result = await _http.get('/events/mine');
+    return (result['events'] as List)
+        .map((row) => ViventEvent.fromJson(Map<String, dynamic>.from(row)))
+        .toList();
+  }
+
   /// `GET /events?q=&limit=` — public, powers the event search box. An exact
   /// Event ID match sorts first. With no [q], returns upcoming and live
   /// events.
@@ -122,6 +129,17 @@ class EventsService {
   Future<ViventPlaybackRefresh> playback(String eventId) async {
     final res = await _http.get('/events/$eventId/playback');
     return ViventPlaybackRefresh.fromJson(res as Map<String, dynamic>);
+  }
+
+  /// Public live camera list and the host-selected audience source.
+  Future<ViventProgramViews> views(String eventId) async {
+    final res = await _http.get('/events/$eventId/views');
+    return ViventProgramViews.fromJson(res as Map<String, dynamic>);
+  }
+
+  /// Put a currently live camera on air for all guests.
+  Future<void> selectProgram(String eventId, int sourceId) async {
+    await _http.put('/events/$eventId/program', body: {'sourceId': sourceId});
   }
 
   /// `PATCH /events/:eventId/recording` — host only. Toggle recording and

@@ -144,6 +144,28 @@ class ViventSourceList {
       );
 }
 
+class ViventProgramViews {
+  final int? programSourceId;
+  final ViventPlayback? playback;
+
+  ViventProgramViews({required this.programSourceId, required this.playback});
+
+  factory ViventProgramViews.fromJson(Map<String, dynamic> json) {
+    final id = json['programSourceId'];
+    final views = json['views'] as List? ?? [];
+    final selected = views.cast<Map<String, dynamic>>().where((view) =>
+        id != null && _int(view['id']) == _int(id) && view['live'] == true);
+    final source = selected.isEmpty ? null : selected.first;
+    return ViventProgramViews(
+      programSourceId: id == null ? null : _int(id),
+      playback: source?['playback'] == null
+          ? null
+          : ViventPlayback.fromJson(
+              source!['playback'] as Map<String, dynamic>),
+    );
+  }
+}
+
 /// `scheduled → starting → live → ended`. `starting` means armed but not yet
 /// receiving frames — an encoder dropout returns a live event to `starting`
 /// so a reconnect resumes it.

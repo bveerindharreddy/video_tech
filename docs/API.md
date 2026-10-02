@@ -230,3 +230,20 @@ triggers `on_play`, so counting both would double-count app viewers.
 
 Returns 200 only when Postgres and Redis both answer; 503 otherwise. Suitable as
 a load balancer health check.
+
+## Host accounts and individual camera devices
+
+- `POST /api/v1/auth/register` — `{name, email, password}`; password 12–128 characters. Returns a publisher session; passwords are salted/scrypt hashed.
+- `POST /api/v1/auth/login` — `{email, password}`; returns a publisher session.
+- `GET /api/v1/auth/me` — validates the host bearer token and returns the host identity.
+- `GET /api/v1/config` — public web origin used in shared links.
+- `GET /api/v1/events/:eventId/devices` — authorized stream manager; roster with `connected`, `live`, `claimed`, `lastSeenAt`, and `sourceId`.
+- `POST /api/v1/events/:eventId/devices` — `{label}`; atomically creates a source and a one-use 24-hour invitation. `inviteToken` is shown only in this response; only its hash is stored.
+- `DELETE /api/v1/events/:eventId/devices/:deviceId` — revokes device access, retires its source/key, and requests media disconnection.
+- `POST /api/v1/device/connect` — `{inviteToken, deviceName}`; atomic claim returning a device-scoped JWT. The same link cannot pair a second device.
+- `GET /api/v1/device/session` and `POST /api/v1/device/heartbeat` — device JWT; event state, assigned source, label, and ICE servers. Send heartbeat every 10 seconds; presence expires after 35 seconds without a heartbeat.
+- `POST /api/v1/device/offer` — device JWT and `{sdp}`; publishes only the assigned source. Waits for the host to start the event; returns 409 before that.
+- `POST /api/v1/device/stop` — stops this camera's media connection while retaining its device session.
+- `POST /api/v1/device/disconnect` — clears presence. Closing/disconnecting a device does not end the event.
+
+Device clients must stop media capture on 401/403 and when leaving the camera screen. The camera invitation is carried in the URL fragment (`/camera#invite=...`) and removed from browser history after successful pairing. Android can parse the origin and fragment from the same link.

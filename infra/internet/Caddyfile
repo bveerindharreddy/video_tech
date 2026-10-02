@@ -1,0 +1,16 @@
+{
+	email {$TLS_EMAIL}
+}
+{$PUBLIC_DOMAIN} {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+	@private path /hooks/* /rtc/* /api/v1/admin/token
+	respond @private 404
+	@media path /live/*
+	handle @media {
+		reverse_proxy srs:8080
+	}
+	handle {
+		reverse_proxy api:3000
+	}
+}

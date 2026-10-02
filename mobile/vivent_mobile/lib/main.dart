@@ -1,3 +1,6 @@
+import 'host_devices_panel.dart';
+import 'device_camera_page.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:share_plus/share_plus.dart';
@@ -10,13 +13,12 @@ const defaultBaseUrl = String.fromEnvironment(
   'VIVENT_BASE_URL',
   defaultValue: 'http://192.168.31.155:3000',
 );
-const publisherApiKey = String.fromEnvironment('VIVENT_PUBLISHER_API_KEY');
 
 String friendlyError(Object error) {
   final message = error.toString();
   if (message.contains('SocketException') ||
       message.contains('Connection timed out')) {
-    return 'Cannot reach the Vivent server. On a physical phone, use this computer’s Wi-Fi address (for today: http://192.168.31.155:3000), keep both devices on the same Wi-Fi, and make sure the server is running.';
+    return 'Cannot reach the Vivent server. Use the server address or camera invitation supplied by the host. For local events, keep both devices on the same Wi-Fi and make sure the server is running.';
   }
   return message;
 }
@@ -106,26 +108,26 @@ class _ViventDashboardState extends State<ViventDashboard> {
   }
 
   Future<void> connectCamera() async {
-    final eventController = TextEditingController();
-    final labelController = TextEditingController(text: 'Mobile');
+    final link = TextEditingController();
+    final label = TextEditingController(text: 'Mobile camera');
     final values = await showDialog<List<String>>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Connect camera to event'),
+        title: const Text('Connect a camera'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
-              controller: eventController,
-              autofocus: true,
-              textCapitalization: TextCapitalization.characters,
-              decoration: const InputDecoration(labelText: 'Event ID'),
+              controller: link,
+              decoration: const InputDecoration(
+                labelText: 'Camera invitation link',
+                hintText: 'Paste the link from your host',
+              ),
             ),
             TextField(
-              controller: labelController,
+              controller: label,
               decoration: const InputDecoration(
-                labelText: 'Camera name',
-                helperText: 'Example: Mobile, DJI, Entrance',
+                labelText: 'This device’s name',
               ),
             ),
           ],
@@ -136,49 +138,46 @@ class _ViventDashboardState extends State<ViventDashboard> {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(context, [
-              eventController.text.trim().toUpperCase(),
-              labelController.text.trim(),
-            ]),
+            onPressed: () =>
+                Navigator.pop(context, [link.text.trim(), label.text.trim()]),
             child: const Text('Connect'),
           ),
         ],
       ),
     );
-    if (!mounted || values == null || values[0].isEmpty || values[1].isEmpty) {
-      return;
-    }
-
+    if (!mounted || values == null) return;
+    ViventClient? client;
     try {
-      final client = ViventClient(baseUrl: baseUrl);
-      await client.auth.signInWithApiKey(publisherApiKey);
-      final existing = await client.events.sources(
-        values[0],
-        withCredentials: true,
-      );
-      ViventSource? source;
-      for (final candidate in existing.sources) {
-        if (candidate.label.toLowerCase() == values[1].toLowerCase()) {
-          source = candidate;
-          break;
-        }
+      final uri = Uri.parse(values[0]);
+      final token = Uri.splitQueryString(uri.fragment)['invite'];
+      if (!['http', 'https'].contains(uri.scheme) ||
+          uri.host.isEmpty ||
+          token == null) {
+        throw const FormatException(
+          'Paste the full camera invitation link from the host.',
+        );
       }
-      source ??= await client.events.addSource(values[0], label: values[1]);
-      if (!mounted) return;
+      client = ViventClient(baseUrl: uri.origin);
+      final session = await client.devices.connect(
+        inviteToken: token,
+        deviceName: values[1],
+      );
+      if (!mounted) {
+        client.close();
+        return;
+      }
       await Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (_) => CameraPublishPage(
-            client,
-            values[0],
-            preferredSourceId: source!.id,
-          ),
+          builder: (_) => DeviceCameraPage(client: client!, session: session),
         ),
       );
     } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(friendlyError(error))));
+      client?.close();
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(friendlyError(error))));
+      }
     }
   }
 
@@ -332,11 +331,12 @@ class _HomeTab extends StatelessWidget {
       const SizedBox(height: 28),
       Text('Your celebrations', style: Theme.of(context).textTheme.titleLarge),
       const SizedBox(height: 12),
-      const Card(
+      Card(
         child: ListTile(
-          leading: Icon(Icons.event_available),
-          title: Text('No upcoming celebrations'),
-          subtitle: Text('Create one and share the invitation ID with guests.'),
+          onTap: onHost,
+          leading: const Icon(Icons.event_available),
+          title: const Text('Open your events'),
+          subtitle: const Text('Sign in to view and manage your events.'),
         ),
       ),
     ],
@@ -532,24 +532,74 @@ class HostPage extends StatefulWidget {
 class _HostPageState extends State<HostPage> {
   final title = TextEditingController(), host = TextEditingController();
   ViventEvent? event;
+  List<ViventEvent> myEvents = [];
+  final cameraTokens = <String, String>{};
+  final email = TextEditingController(),
+      password = TextEditingController(),
+      accountName = TextEditingController();
+  bool signedIn = false, registering = false, busy = false;
+  bool registrationEnabled = false;
+  @override
+  void initState() {
+    super.initState();
+    widget.client
+        .registrationEnabled()
+        .then((enabled) {
+          if (mounted) setState(() => registrationEnabled = enabled);
+        })
+        .catchError((Object _) {});
+  }
+
   String? error;
-  Future<void> create() async {
+  Future<void> login() async {
+    setState(() {
+      busy = true;
+      error = null;
+    });
     try {
-      setState(() => error = null);
-      if (publisherApiKey.isEmpty) {
-        throw StateError(
-          'This build has no publisher credential. Rebuild with VIVENT_PUBLISHER_API_KEY.',
+      if (registering) {
+        await widget.client.auth.register(
+          name: accountName.text.trim(),
+          email: email.text.trim(),
+          password: password.text,
+        );
+      } else {
+        await widget.client.auth.signIn(
+          email: email.text.trim(),
+          password: password.text,
         );
       }
-      await widget.client.auth.signInWithApiKey(publisherApiKey);
-      setState(() {});
-      event = await widget.client.events.create(
+      final existing = await widget.client.events.mine();
+      if (mounted) {
+        setState(() {
+          myEvents = existing;
+          signedIn = true;
+          password.clear();
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = friendlyError(e));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> create() async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final created = await widget.client.events.create(
         title: title.text.trim(),
         hostName: host.text.trim(),
       );
-      setState(() => error = null);
+      if (mounted) setState(() => event = created);
     } catch (e) {
-      setState(() => error = friendlyError(e));
+      if (mounted) setState(() => error = friendlyError(e));
+    } finally {
+      if (mounted) setState(() => busy = false);
     }
   }
 
@@ -570,12 +620,39 @@ class _HostPageState extends State<HostPage> {
     if (!mounted || error != null || event == null || event!.state.isOver) {
       return;
     }
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => CameraPublishPage(widget.client, event!.eventId),
-      ),
-    );
+    final camera = ViventClient(baseUrl: widget.client.baseUrl);
+    try {
+      ViventDeviceSession session;
+      final saved = cameraTokens[event!.eventId];
+      if (saved != null) {
+        camera.auth.restore(saved);
+        session = await camera.devices.session();
+      } else {
+        final invitation = await widget.client.devices.invite(
+          event!.eventId,
+          'Host phone',
+        );
+        session = await camera.devices.connect(
+          inviteToken: invitation['inviteToken'] as String,
+          deviceName: 'Host phone',
+        );
+        cameraTokens[event!.eventId] = camera.token!;
+      }
+      if (!mounted) {
+        camera.close();
+        return;
+      }
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => DeviceCameraPage(client: camera, session: session),
+        ),
+      );
+    } catch (e) {
+      cameraTokens.remove(event!.eventId);
+      camera.close();
+      if (mounted) setState(() => error = friendlyError(e));
+    }
   }
 
   Future<void> shareInvitation() async {
@@ -597,7 +674,59 @@ class _HostPageState extends State<HostPage> {
     body: ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        if (event == null) ...[
+        if (!signedIn) ...[
+          Text(
+            registering ? 'Create your host account' : 'Sign in to host',
+            style: Theme.of(c).textTheme.headlineSmall,
+          ),
+          if (registering)
+            TextField(
+              controller: accountName,
+              decoration: const InputDecoration(labelText: 'Your name'),
+            ),
+          TextField(
+            controller: email,
+            keyboardType: TextInputType.emailAddress,
+            decoration: const InputDecoration(labelText: 'Email'),
+          ),
+          TextField(
+            controller: password,
+            obscureText: true,
+            decoration: const InputDecoration(
+              labelText: 'Password',
+              helperText: 'At least 12 characters for a new account',
+            ),
+          ),
+          FilledButton(
+            onPressed: busy ? null : login,
+            child: Text(registering ? 'Create account' : 'Sign in'),
+          ),
+          if (registrationEnabled)
+            TextButton(
+              onPressed: busy
+                  ? null
+                  : () => setState(() => registering = !registering),
+              child: Text(
+                registering
+                    ? 'Already registered? Sign in'
+                    : 'Create an account',
+              ),
+            ),
+          if (!registrationEnabled)
+            const Text('Contact your administrator to create an account.'),
+        ] else if (event == null) ...[
+          if (myEvents.isNotEmpty) ...[
+            Text('Your events', style: Theme.of(c).textTheme.titleLarge),
+            for (final item in myEvents)
+              ListTile(
+                title: Text(item.title),
+                subtitle: Text(item.state.name),
+                trailing: const Icon(Icons.arrow_forward),
+                onTap: () => setState(() => event = item),
+              ),
+            const Divider(),
+          ],
+          Text('Create an event', style: Theme.of(c).textTheme.titleLarge),
           TextField(
             controller: title,
             decoration: const InputDecoration(labelText: 'Celebration title'),
@@ -607,8 +736,8 @@ class _HostPageState extends State<HostPage> {
             decoration: const InputDecoration(labelText: 'Host name'),
           ),
           FilledButton(
-            onPressed: create,
-            child: const Text('Create invitation'),
+            onPressed: busy ? null : create,
+            child: Text(busy ? 'Creating…' : 'Create event'),
           ),
         ] else ...[
           Text(event!.title, style: Theme.of(c).textTheme.headlineSmall),
@@ -620,6 +749,16 @@ class _HostPageState extends State<HostPage> {
             label: const Text('Share live link'),
           ),
           Text('Status: ${event!.state.name}'),
+          OutlinedButton(
+            onPressed: event!.state.isOver ? null : () => action(false),
+            child: const Text('Start event for connected cameras'),
+          ),
+          HostDevicesPanel(
+            key: ValueKey(event!.eventId),
+            client: widget.client,
+            eventId: event!.eventId,
+            ended: event!.state.isOver,
+          ),
           const SizedBox(height: 12),
           if (event!.ingest?.rtmp?.combined != null)
             SelectableText('RTMP ingest:\n${event!.ingest!.rtmp!.combined}'),
@@ -630,7 +769,30 @@ class _HostPageState extends State<HostPage> {
             label: const Text('Start broadcast'),
           ),
           OutlinedButton(
-            onPressed: event!.state.isOver ? null : () => action(true),
+            onPressed: event!.state.isOver
+                ? null
+                : () async {
+                    final confirmed = await showDialog<bool>(
+                      context: context,
+                      builder: (context) => AlertDialog(
+                        title: const Text('End this event?'),
+                        content: const Text(
+                          'All cameras and viewers will be disconnected. This cannot be undone.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(context, false),
+                            child: const Text('Cancel'),
+                          ),
+                          FilledButton(
+                            onPressed: () => Navigator.pop(context, true),
+                            child: const Text('End event'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (confirmed == true && mounted) action(true);
+                  },
             child: const Text('End event'),
           ),
         ],
@@ -827,6 +989,11 @@ class _WatchPageState extends State<WatchPage> {
 
   Future<void> changed() async {
     final url = session.hlsUrl;
+    if (url == null && loaded != null) {
+      loaded = null;
+      await player?.dispose();
+      player = null;
+    }
     if (url != null && url != loaded) {
       loaded = url;
       await player?.dispose();

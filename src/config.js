@@ -3,6 +3,11 @@ require('dotenv').config();
 const num = (value, fallback) => (value === undefined ? fallback : Number(value));
 
 const config = {
+  publicWebUrl: process.env.PUBLIC_WEB_URL || process.env.RENDER_EXTERNAL_URL || '',
+  iceServers: [
+    { urls: process.env.STUN_URL || 'stun:stun.l.google.com:19302' },
+    ...(process.env.TURN_URL ? [{ urls: process.env.TURN_URL, username: process.env.TURN_USERNAME || '', credential: process.env.TURN_PASSWORD || '' }] : [])
+  ],
   port: num(process.env.PORT, 3000),
   nodeEnv: process.env.NODE_ENV || 'development',
 

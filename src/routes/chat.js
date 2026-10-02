@@ -35,7 +35,6 @@ function publicMessage(row) {
     pinned: row.pinned,
     createdAt: row.created_at,
     author: {
-      viewerId: row.viewer_id,
       displayName: row.display_name,
       role: row.role
     }
@@ -104,18 +103,22 @@ router.get('/messages', asyncHandler(async (req, res) => {
   const event = await loadEvent(req, res);
   if (!event) return;
 
-  const after = Number(req.query.after) || 0;
-  const limit = Math.min(Number(req.query.limit) || 100, 200);
+  const after = req.query.after === undefined ? 0 : Number(req.query.after);
+  const limit = req.query.limit === undefined ? 100 : Number(req.query.limit);
+  if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 200) {
+    return res.status(400).json({ error: 'after must be a nonnegative integer and limit must be between 1 and 200' });
+  }
+  const latest = req.query.latest === 'true';
 
   const { rows } = await db.query(
     `SELECT m.id, m.body, m.pinned, m.created_at, p.viewer_id, p.display_name, p.role
        FROM chat_messages m JOIN chat_participants p ON p.id = m.participant_id
       WHERE m.event_id = $1 AND m.deleted = FALSE AND m.id > $2
-      ORDER BY m.id LIMIT $3`,
+      ORDER BY m.id ${latest ? 'DESC' : 'ASC'} LIMIT $3`,
     [event.event_id, after, limit]
   );
 
-  return res.json({ messages: rows.map(publicMessage), count: rows.length });
+  return res.json({ messages: (latest ? rows.reverse() : rows).map(publicMessage), count: rows.length });
 }));
 
 router.post('/messages', chatPostLimiter, asyncHandler(async (req, res) => {

@@ -26,8 +26,27 @@ services:
 
   api:
     build: .
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      start_period: 30s
+      retries: 20
     environment:
       PORT: 3000
+      PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-}
+      STUN_URL: ${STUN_URL:-stun:stun.l.google.com:19302}
+      TURN_URL: ${TURN_URL:-}
+      TURN_URLS: ${TURN_URLS:-}
+      TURN_SHARED_SECRET: ${TURN_SHARED_SECRET:-}
+      TURN_USERNAME: ${TURN_USERNAME:-}
+      TURN_PASSWORD: ${TURN_PASSWORD:-}
+      NODE_ENV: ${NODE_ENV:-development}
+      TRUST_PROXY: ${TRUST_PROXY:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      HOOK_ALLOWED_CIDRS: ${HOOK_ALLOWED_CIDRS:-}
+      DELIVERY_SCHEME: ${DELIVERY_SCHEME:-http}
+      RECORDING_ORIGIN: ${RECORDING_ORIGIN:-rtmp://srs:1935/live}
       DATABASE_URL: postgres://${POSTGRES_USER:-vivent}:${POSTGRES_PASSWORD:-vivent}@postgres:5432/${POSTGRES_DB:-vivent}
       REDIS_URL: redis://redis:6379
       JWT_SECRET: ${JWT_SECRET:-dev-only-jwt-secret-change-me}
@@ -40,9 +59,12 @@ services:
       CDN_HOST: ${CDN_HOST:-}
       BUNNY_TOKEN_KEY: ${BUNNY_TOKEN_KEY:-}
       SRS_API_URL: http://srs:1985
+      WEBRTC_INTERNAL_CANDIDATE_IP: ${WEBRTC_INTERNAL_CANDIDATE_IP:-}
     ports:
       # The demo mobile SDK connects over the local Wi-Fi network.
       - "3000:3000"
+    volumes:
+      - recordings-data:/app/recordings
     depends_on:
       postgres:
         condition: service_healthy
@@ -81,3 +103,4 @@ services:
 
 volumes:
   postgres-data:
+  recordings-data:

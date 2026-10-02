@@ -1,3 +1,5 @@
+For the public multi-phone test deployment, see [Internet deployment](docs/INTERNET_DEPLOYMENT.md). The host can switch the program feed while viewers optionally open a grid of all live cameras. Public hosting requires the supplied Linux HTTPS/TURN stack and external-network acceptance.
+
 # Vivent Self-Hosted Live Streaming Platform
 
 > This repository is the single source of truth for the Vivent web client,
@@ -9,18 +11,41 @@ when the invitation is created, the host taps **Start Event** when the time
 comes, and guests tap **Join Celebration** to watch. The same Event ID carries
 the broadcast whether the host publishes from a phone or from an ATEM Mini.
 
+## Host and camera workflow
+
+Start with [the end-to-end guide](docs/START_HERE.md): create a host account,
+create an event, issue one invitation per device, start the event, and select
+the audience feed. Android devices can publish on local Wi-Fi without a host
+API key. The web studio shows connected devices, live previews, and program
+selection. Use `npm run wifi:up` to launch the Wi-Fi build.
+
 ## Quick start
 
 ```bash
 cp .env.example .env      # then change every secret
 docker compose up -d --build
 open http://localhost:3000/watch.html      # guests
-open http://localhost:3000/                # operators (token: ADMIN_TOKEN)
+open http://localhost:3000/                # host/operator web studio
 ```
 
 That brings up the control plane, Postgres, Redis, and the SRS media server.
 The schema applies itself on boot and a bootstrap publisher is seeded from
 `BOOTSTRAP_PUBLISHER_API_KEY`.
+
+For phones on the same Wi-Fi, set `PUBLIC_HOST` and `WEBRTC_CANDIDATE_IP` in
+`.env` to this computer's LAN IPv4 address before `docker compose up -d`.
+Open `http://<LAN-IP>:3000/` on other devices; the Android app's Server URL
+must use that same address. The web studio's viewer-link button then copies a
+LAN-reachable link. Camera access in a remote browser requires HTTPS (or
+localhost); the native app can publish over the LAN HTTP demo setup.
+
+Create an event, add one source per camera, and give each external encoder its
+own RTMP server/key or SRT URL from the web production console. Phones using
+the Flutter app select their own source. The operator's **Put on air** control
+selects one live feed; both web and mobile viewers follow the selection and
+fall back to Main if it disconnects. With recording enabled, per-source `.ts`
+segments are kept in the `recordings-data` Docker volume. Authorized operators
+can list/download them through `/api/v1/events/:id/recordings`.
 
 Without Docker, point `DATABASE_URL` and `REDIS_URL` at a local Postgres 14+ and
 Redis 6+, run `npm install && npm start`, and run SRS separately with
@@ -75,7 +100,7 @@ deploy.
 | --- | --- |
 | 1 — Infrastructure & media server | SRS config (RTMP/RTMPS/SRT in, HLS/FLV/WebRTC out), Docker Compose, CDN + TLS + firewall guide. Hardware procurement is yours. |
 | 2 — Backend control plane | Complete: Event ID lifecycle, JWT publisher auth, stream-key validation, ingest authorization hooks, join/search/playback. |
-| 3 — Mobile & encoder integration | Encoder profiles for every camera class, viewer page with Picture-in-Picture, join and event-search flows. The **native iOS/Android app lives in your existing repo** — [docs/API.md](docs/API.md) is the contract it calls. |
+| 3 — Mobile & encoder integration | Flutter app and SDK in this repository, one source per phone or encoder, viewer page with Picture-in-Picture and host-selected on-air feed. |
 | 4 — Admin dashboard & analytics | Complete: live monitoring, terminate/ban with audit log, post-event reports with concurrency, drop-off, and egress estimates. |
 | 5 — QA, load testing, migration | Synthetic load generator and a cutover checklist. Running the pilot is an operational step. |
 
@@ -104,7 +129,7 @@ createdb vivent_test          # Postgres 14+ and Redis 6+ running locally
 npm test
 ```
 
-17 tests walk the full lifecycle against real Postgres and Redis: token
+35 backend, security, and static tests cover the lifecycle against real Postgres and Redis: token
 exchange, invitation creation, ID uniqueness under a concurrent burst, search,
 stream-key rejection, RTMP and SRT publishes, join/leave concurrency, encoder
 dropout and resume, post-event reporting, terminate, and ban.
@@ -118,3 +143,16 @@ truncates its tables on start — point it at a scratch database.
 place. Also required: TLS in front of the API and origin, the SRS API (1985) and
 `/hooks/srs/*` restricted to the media server, and `BUNNY_TOKEN_KEY` set so
 playback URLs are signed. See [docs/CDN_AND_TLS.md](docs/CDN_AND_TLS.md).
+
+### Dashboard verification and release gates
+
+See [docs/VERIFICATION.md](docs/VERIFICATION.md) for the tested dashboard flows,
+repeatable browser tests, and remaining media/deployment gates. Production now
+requires `HOOK_ALLOWED_CIDRS` for private SRS hook access and secrets of at least
+32 characters. Set `TRUST_PROXY` to your actual proxy addresses; forwarded IP
+headers are not trusted by default. Gifting and AI memory generation are not
+implemented and are explicitly labelled in the dashboard.
+
+## Free public test hosting
+
+Use the [Supabase + LiveKit + Render setup](docs/FREE_CLOUD_SETUP.md) and `render.yaml` for the optional free cloud profile. It supports browser/mobile camera publishing and program/grid viewing. Cloud recording is disabled until durable storage and recording are configured. This profile does not replace the existing SRS Wi-Fi or Linux deployment.

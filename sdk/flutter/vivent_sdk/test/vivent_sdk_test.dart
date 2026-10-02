@@ -126,6 +126,24 @@ void main() {
       () async {
     var joins = 0;
     final client = clientFor((req) async {
+      if (req.url.path.endsWith('/views')) {
+        final live = joins > 1;
+        return http.Response(
+            jsonEncode({
+              'programSourceId': live ? 1 : null,
+              'views': live
+                  ? [
+                      {
+                        'id': 1,
+                        'label': 'Main',
+                        'live': true,
+                        'playback': playbackPayload()
+                      }
+                    ]
+                  : []
+            }),
+            200);
+      }
       joins++;
       // First join: host has not started, so playback is null.
       final live = joins > 1;

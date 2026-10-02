@@ -63,6 +63,7 @@
 
       /* --- chat --- */
       #chatLog { max-height: 42vh; display: flex; flex-direction: column; gap: .5rem; margin-top: .9rem; padding-right: .2rem; }
+    #cameraGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;margin:20px 0}#cameraGrid[hidden]{display:none}.grid-camera{margin:0;background:#101828;border-radius:12px;overflow:hidden}.grid-camera video{width:100%;aspect-ratio:16/9;object-fit:contain}.grid-camera figcaption{padding:12px;color:white}.grid-camera .grid-state{font-size:12px;color:#b8c2d6;padding-left:8px}
     </style>
   </head>
   <body>
@@ -98,12 +99,15 @@
         </div>
         <div class="camera-switcher" id="cameraSwitcher" aria-label="Live cameras"></div>
         <div class="player-bar">
+          <button id="gridBtn" class="ghost" aria-pressed="false">Show camera grid</button>
           <button id="pipBtn" class="ghost">Picture-in-Picture</button>
           <button id="unmuteBtn" class="ghost">Unmute</button>
           <button id="leaveBtn" class="ghost">Leave</button>
           <span class="muted" id="eventIdLabel"></span>
         </div>
       </div>
+
+      <section id="cameraGrid" hidden aria-label="Live camera grid"></section>
 
       <!-- The event's one continuous conversation. Deliberately kept beside
            the player rather than over it: the vision asks for chat that stays
@@ -132,15 +136,57 @@
       </div>
     </div>
 
-    <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+    <script src="/vendor/hls.min.js"></script>
+    <script src="/vendor/livekit-client.umd.js"></script>
+    <script src="/cloud-viewer.js"></script>
     <script>
       const el = (id) => document.getElementById(id);
       const player = el('player');
+      let cloudViewer = null;
+      let cloudConnecting = null;
       let hls = null;
+      let playbackRetry = null;
       let joined = null; // { eventId, viewerId }
       let poller = null;
       let activeViewId = null;
       let activePlaybackUrl = null;
+      let gridEnabled = false;
+      let latestViews = [];
+      const gridPlayers = new Map();
+      function clearGrid() {
+        for (const entry of gridPlayers.values()) { clearTimeout(entry.retryTimer); entry.hls?.destroy(); entry.video.pause(); entry.video.removeAttribute('src'); entry.video.load(); entry.card.remove(); }
+        gridPlayers.clear();
+      }
+      function renderGrid(views) {
+        latestViews = views;
+        if (cloudViewer) { cloudViewer.render(views, activeViewId, gridEnabled); return; }
+        if (!gridEnabled) return;
+        const live = views.filter(view => view.live && view.playback?.hls);
+        for (const [id, entry] of gridPlayers) {
+          if (!live.some(view => String(view.id) === id && view.playback.hls === entry.url)) { clearTimeout(entry.retryTimer); entry.hls?.destroy(); entry.video.pause(); entry.video.removeAttribute('src'); entry.video.load(); entry.card.remove(); gridPlayers.delete(id); }
+        }
+        for (const view of live) {
+          const id = String(view.id);
+          if (gridPlayers.has(id)) { gridPlayers.get(id).label.textContent = view.label + (id === String(activeViewId) ? ' · ON AIR' : ''); continue; }
+          const card = document.createElement('figure'); card.className = 'grid-camera';
+          const video = document.createElement('video'); video.muted = true; video.autoplay = true; video.playsInline = true; video.controls = true;
+          const label = document.createElement('figcaption'); label.textContent = view.label + (id === String(activeViewId) ? ' · ON AIR' : '');
+          card.append(video, label); el('cameraGrid').append(card);
+          const entry = { card, video, label, hls: null, retryTimer: null, url: view.playback.hls }; gridPlayers.set(id, entry);
+          if (window.Hls?.isSupported()) {
+            entry.hls = new window.Hls({ lowLatencyMode: true, liveSyncDurationCount: 2 });
+            entry.hls.loadSource(entry.url); entry.hls.attachMedia(video);
+            entry.hls.on(window.Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
+            entry.hls.on(window.Hls.Events.ERROR, (_, error) => { if (error.fatal && error.type === window.Hls.ErrorTypes.NETWORK_ERROR) { clearTimeout(entry.retryTimer); entry.retryTimer = setTimeout(() => { if (gridPlayers.get(id) === entry) entry.hls?.loadSource(entry.url); }, 2000); } else if (error.fatal && error.type === window.Hls.ErrorTypes.MEDIA_ERROR) entry.hls?.recoverMediaError(); });
+          } else { video.src = entry.url; video.play().catch(() => {}); }
+        }
+      }
+      el('gridBtn').addEventListener('click', () => {
+        gridEnabled = !gridEnabled; el('cameraGrid').hidden = !gridEnabled;
+        el('gridBtn').setAttribute('aria-pressed', String(gridEnabled));
+        el('gridBtn').textContent = gridEnabled ? 'Hide camera grid' : 'Show camera grid';
+        if (cloudViewer || gridEnabled) renderGrid(latestViews); else clearGrid();
+      });
 
       const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (c) =>
         ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -171,15 +217,24 @@
       // .m3u8 directly and is what the mobile app's webview uses.
       function attach(url) {
         if (!url || url === activePlaybackUrl) return;
+        clearTimeout(playbackRetry);
         activePlaybackUrl = url;
         if (hls) { hls.destroy(); hls = null; }
 
-        if (player.canPlayType('application/vnd.apple.mpegurl')) {
-          player.src = url;
-        } else if (window.Hls && window.Hls.isSupported()) {
+        if (window.Hls && window.Hls.isSupported()) {
           hls = new window.Hls({ lowLatencyMode: true, liveSyncDurationCount: 2 });
           hls.loadSource(url);
           hls.attachMedia(player);
+          hls.on(window.Hls.Events.MANIFEST_PARSED, () => player.play().catch(() => setStatus('Tap play to start the stream.')));
+          hls.on(window.Hls.Events.ERROR, (_, data) => {
+            if (data.fatal) {
+              setStatus('Reconnecting to the live stream…');
+              if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) { const failed = hls; clearTimeout(playbackRetry); playbackRetry = setTimeout(() => { if (hls === failed) hls?.loadSource(url); }, 2000); }
+              else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) hls?.recoverMediaError();
+            }
+          });
+        } else if (player.canPlayType('application/vnd.apple.mpegurl')) {
+          player.src = url;
         } else {
           setStatus('This browser cannot play HLS.');
           return;
@@ -187,42 +242,41 @@
         player.play().catch(() => setStatus('Tap play to start the stream.'));
       }
 
-      async function loadViews(preferPrimary = false) {
+      async function loadViews() {
         if (!joined) return;
         const response = await fetch(`/api/v1/events/${encodeURIComponent(joined.eventId)}/views`);
         if (!response.ok) return;
         const data = await response.json();
-        const switcher = el('cameraSwitcher');
-        const activeStillLive = data.views.some((view) => String(view.id) === String(activeViewId) && view.live);
-        if (preferPrimary || !activeStillLive) {
-          const preferred = data.views.find((view) => view.isPrimary && view.live) || data.views.find((view) => view.live);
-          if (preferred) activeViewId = preferred.id;
+        if (cloudViewer?.failed) { cloudViewer.close(); cloudViewer = null; cloudConnecting = null; }
+        if (data.mediaProvider === 'livekit' && data.state !== 'ended' && !cloudViewer) {
+          cloudViewer = new window.ViventCloudViewer(player, el('cameraGrid'));
+          cloudConnecting = cloudViewer.connect(joined.eventId).catch(error => { setStatus(error.message); cloudViewer?.close(); cloudViewer = null; });
         }
+        if (cloudConnecting) await cloudConnecting;
+        const switcher = el('cameraSwitcher');
+        const program = data.views.find((view) => String(view.id) === String(data.programSourceId) && view.live);
+        activeViewId = program?.id || null;
+        renderGrid(data.views);
 
         switcher.innerHTML = data.views.map((view) => `
           <button class="ghost ${String(view.id) === String(activeViewId) ? 'active' : ''} ${view.live ? '' : 'offline'}"
-                  data-view="${view.id}" ${view.live ? '' : 'disabled'}>
-            ${escapeHtml(view.label)}${view.live ? ' · LIVE' : ' · offline'}
+                  disabled aria-label="${escapeHtml(view.label)}">
+            ${escapeHtml(view.label)}${String(view.id) === String(activeViewId) ? ' · ON AIR' : view.live ? ' · READY' : ' · offline'}
           </button>`).join('');
-
-        switcher.querySelectorAll('[data-view]').forEach((button) => {
-          button.addEventListener('click', () => {
-            const view = data.views.find((item) => String(item.id) === button.dataset.view);
-            if (!view?.playback?.hls) return;
-            activeViewId = view.id;
-            attach(view.playback.hls);
-            loadViews();
-          });
-        });
-
-        const active = data.views.find((view) => String(view.id) === String(activeViewId));
-        if (active?.playback?.hls) attach(active.playback.hls);
+        if (data.mediaProvider === 'livekit') { cloudViewer?.render(data.views, activeViewId, gridEnabled); setStatus(program ? '' : 'Waiting for a live camera.'); return; }
+        if (program?.playback?.hls) { attach(program.playback.hls); setStatus(''); }
+        else {
+          if (hls) { hls.destroy(); hls = null; }
+          player.removeAttribute('src'); player.load(); activePlaybackUrl = '';
+          setStatus('Waiting for a live camera. Playback will start automatically.');
+        }
       }
 
       async function join(eventId) {
         const id = (eventId || el('query').value).trim().toUpperCase();
         if (!id) { setStatus('Enter an Event ID first.'); return; }
 
+        if (joined && joined.eventId !== id) await leave();
         const response = await fetch(`/api/v1/events/${encodeURIComponent(id)}/join`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -250,7 +304,7 @@
           setStatus('The host has not gone live yet — this page will start playing automatically.');
         }
 
-        await loadViews(true);
+        await loadViews();
 
         startPolling();
       }
@@ -275,7 +329,7 @@
           render(data);
           await loadViews();
 
-          if (data.state === 'live' && !player.src && !hls) {
+          if (data.mediaProvider !== 'livekit' && data.state === 'live' && !player.src && !hls) {
             const playback = await fetch(`/api/v1/events/${encodeURIComponent(joined.eventId)}/playback`);
             if (playback.ok) {
               attach((await playback.json()).playback.hls);
@@ -283,6 +337,9 @@
             }
           }
           if (data.state === 'ended') {
+            cloudViewer?.close(); cloudViewer = null; cloudConnecting = null;
+            clearGrid(); latestViews = [];
+            player.pause(); player.removeAttribute('src'); player.load();
             setStatus('This celebration has ended.');
             if (hls) { hls.destroy(); hls = null; }
             clearInterval(poller);
@@ -398,7 +455,10 @@
 
       async function leave() {
         if (!joined) return;
-        closeChat();
+        clearTimeout(playbackRetry);
+        cloudViewer?.close(); cloudViewer = null; cloudConnecting = null;
+        closeChat(); clearGrid(); latestViews = [];
+        gridEnabled = false; el('cameraGrid').hidden = true; el('gridBtn').textContent = 'Show camera grid'; el('gridBtn').setAttribute('aria-pressed', 'false');
         const payload = JSON.stringify({ viewerId: joined.viewerId });
         // sendBeacon so the count still drops when the tab is closing.
         navigator.sendBeacon(

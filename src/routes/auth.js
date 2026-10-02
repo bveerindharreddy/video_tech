@@ -12,6 +12,40 @@ const { authTokenLimiter } = require('../rateLimit');
 
 const router = express.Router();
 
+const db = require('../db');
+const { randomBytes } = require('node:crypto');
+const { hashApiKey } = require('../eventIds');
+const { hashPassword, verifyPassword } = require('../passwords');
+const { requirePublisher } = require('../auth');
+const hostSession = (publisher) => ({ token: signPublisherToken(publisher), publisher: { id: publisher.id, name: publisher.name, email: publisher.email } });
+
+router.post('/register', authTokenLimiter, asyncHandler(async (req, res) => {
+  if (process.env.PUBLIC_REGISTRATION === 'false') return res.status(403).json({ error: 'Accounts are created by your administrator. Contact your internal team.' });
+  const { name, email, password } = req.body || {};
+  const checked = cleanString(name, { fieldName: 'name', max: SHORT_MAX });
+  if (checked.error) return res.status(400).json({ error: checked.error });
+  if (typeof email !== 'string' || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return res.status(400).json({ error: 'Enter a valid email address' });
+  if (typeof password !== 'string' || password.length < 12 || password.length > 128) return res.status(400).json({ error: 'Password must contain 12–128 characters' });
+  const passwordHash = await hashPassword(password);
+  try {
+    const { rows } = await db.query('INSERT INTO publishers (name, email, password_hash, api_key_hash) VALUES ($1,$2,$3,$4) RETURNING id,name,email', [checked.value, email.trim().toLowerCase(), passwordHash, hashApiKey(randomBytes(32).toString('hex'))]);
+    return res.status(201).json(hostSession(rows[0]));
+  } catch (error) {
+    if (error.code === '23505') return res.status(409).json({ error: 'An account with that email already exists. Sign in instead.' });
+    throw error;
+  }
+}));
+router.post('/login', authTokenLimiter, asyncHandler(async (req, res) => {
+  const { email, password } = req.body || {};
+  if (typeof email !== 'string' || typeof password !== 'string' || email.length > 254 || password.length > 128) return res.status(400).json({ error: 'Email and password are required' });
+  const { rows } = await db.query('SELECT * FROM publishers WHERE email = $1', [email.trim().toLowerCase()]);
+  const publisher = rows[0];
+  const valid = await verifyPassword(password, publisher?.password_hash);
+  if (!publisher?.password_hash || !valid || publisher.banned) return res.status(401).json({ error: 'Email or password is incorrect, or the account is unavailable' });
+  res.json(hostSession(publisher));
+}));
+router.get('/me', requirePublisher, (req, res) => res.json({ publisher: { id: req.publisher.id, name: req.publisher.name } }));
+
 // The mobile app trades its provisioned API key for a short-lived publisher
 // JWT, which then authorizes every event lifecycle call.
 router.post('/token', authTokenLimiter, asyncHandler(async (req, res) => {

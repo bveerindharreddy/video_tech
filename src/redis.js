@@ -48,16 +48,27 @@ async function sessionIdForSource(eventId, sourceId) {
 }
 
 async function liveSourceIds(eventId) {
+  if (require('./cloudMedia').enabled()) return (await require('./cloudMedia').status(eventId)).sourceIds;
   const map = await client.hGetAll(sourcesKey(eventId));
   return Object.keys(map).map(Number);
 }
 
 async function currentSessionId(eventId) {
+  if (require('./cloudMedia').enabled()) {
+    await require('./cloudMedia').status(eventId);
+    const { rows } = await require('./db').query('SELECT id FROM stream_sessions WHERE event_id=$1 AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1', [eventId]);
+    return rows[0]?.id || null;
+  }
   const value = await client.get(sessionKey(eventId));
   return value ? Number(value) : null;
 }
 
 async function liveEventIds() {
+  if (require('./cloudMedia').enabled()) {
+    const { rows } = await require('./db').query("SELECT event_id FROM events WHERE state IN ('starting','live') AND NOT terminated");
+    const states = await Promise.all(rows.map(async row => ({ id: row.event_id, live: (await require('./cloudMedia').status(row.event_id)).sourceIds.length > 0 })));
+    return states.filter(row => row.live).map(row => row.id);
+  }
   return client.sMembers(liveSetKey);
 }
 
@@ -82,6 +93,7 @@ async function removeViewer(eventId) {
 }
 
 async function viewerCount(eventId) {
+  if (require('./cloudMedia').enabled()) return (await require('./cloudMedia').status(eventId)).viewers;
   const value = await client.get(viewersKey(eventId));
   return value ? Number(value) : 0;
 }

@@ -23,6 +23,7 @@ function signCdnPath(pathname, ttlSeconds = config.bunny.tokenTtlSeconds) {
 }
 
 function playbackUrls(eventId) {
+  if (process.env.MEDIA_PROVIDER === 'livekit') return { provider: 'livekit', hls: null, flv: null, webrtc: null };
   const { scheme, cdnHost, originHost, webrtcHost } = config.delivery;
   const host = cdnHost || originHost;
   const hlsPath = `/${config.ingest.app}/${eventId}.m3u8`;

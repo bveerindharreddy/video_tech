@@ -115,8 +115,9 @@ class ViventViewerSession extends ChangeNotifier {
         return;
       }
 
-      if (result.playback?.hls != null) {
-        _playback = result.playback;
+      final program = await _events.views(eventId);
+      if (program.playback?.hls != null) {
+        _playback = program.playback;
         _scheduleRefresh();
         _poll?.cancel();
         _poll = null; // live now; the refresh timer takes over
@@ -124,6 +125,7 @@ class ViventViewerSession extends ChangeNotifier {
         return;
       }
 
+      _playback = null;
       _set(ViventViewerStatus.waiting);
     } on ViventApiException catch (e) {
       // 409 means the event ended between polls; 404 means terminated.
@@ -145,9 +147,10 @@ class ViventViewerSession extends ChangeNotifier {
     final expiry = _playback?.hlsExpiresAt;
     // No token configured (local origin) means no expiry to beat; still
     // re-check periodically so a stream that ends is noticed.
-    final delay = expiry == null
-        ? pollInterval * 6
+    final untilExpiry = expiry == null
+        ? pollInterval
         : expiry.difference(DateTime.now()) - refreshMargin;
+    final delay = untilExpiry < pollInterval ? untilExpiry : pollInterval;
     _refresh =
         Timer(delay.isNegative ? Duration.zero : delay, _refreshPlayback);
   }
@@ -155,10 +158,20 @@ class ViventViewerSession extends ChangeNotifier {
   Future<void> _refreshPlayback() async {
     if (_disposed) return;
     try {
-      final fresh = await _events.playback(eventId);
-      _playback = fresh.playback;
+      final event = await _events.get(eventId);
+      _event = event;
+      if (event.state.isOver) {
+        _playback = null;
+        _stopTimers();
+        _set(ViventViewerStatus.ended);
+        return;
+      }
+      final program = await _events.views(eventId);
+      _playback = program.playback;
       _scheduleRefresh();
-      _set(ViventViewerStatus.playing);
+      _set(_playback?.hls == null
+          ? ViventViewerStatus.waiting
+          : ViventViewerStatus.playing);
     } on ViventApiException catch (e) {
       if (e.statusCode == 409) {
         // Not live any more — an encoder dropout puts the event back in

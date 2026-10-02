@@ -15,7 +15,13 @@
     "verify": "npm test && npm run web:build && npm run sdk:test && npm run mobile:test",
     "stack:up": "docker compose up -d --build",
     "stack:down": "docker compose down",
-    "stack:logs": "docker compose logs -f api srs"
+    "stack:logs": "docker compose logs -f api srs",
+    "wifi:up": "bash scripts/wifi-up.sh",
+    "web:e2e": "npm --prefix web run test:e2e",
+    "media:e2e": "npm exec --prefix web -- playwright test -c web/playwright.media.config.ts",
+    "internet:up": "bash scripts/internet-up.sh",
+    "internet:package": "node scripts/package-internet.js",
+    "cloud:e2e": "npm exec --prefix web -- playwright test -c web/playwright.cloud.config.ts"
   },
   "engines": {
     "node": ">=18"
@@ -25,7 +31,9 @@
     "express": "^4.21.2",
     "express-rate-limit": "^8.6.2",
     "jsonwebtoken": "^9.0.2",
+    "livekit-server-sdk": "^2.19.1",
     "pg": "^8.13.1",
+    "proxy-addr": "^2.0.8",
     "redis": "^4.7.0",
     "werift": "^0.24.4"
   }

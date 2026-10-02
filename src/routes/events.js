@@ -9,6 +9,9 @@ const { newEventId, newStreamKey, newViewerId, normalizeEventId } = require('../
 const { playbackUrls, ingestEndpoints } = require('../urls');
 const { publishOffer } = require('../webrtc');
 const { cleanString, SHORT_MAX, LONG_MAX } = require('../validate');
+const recording = require('../recording');
+const stopEvent = require('../stopEvent');
+const cloudMedia = require('../cloudMedia');
 const { joinLeaveLimiter, searchLimiter, eventCreateLimiter } = require('../rateLimit');
 
 // Routes an authorized cameraman/co-host can use as well as the host. The
@@ -32,6 +35,7 @@ function publicEvent(row) {
     createdAt: row.created_at,
     startedAt: row.started_at,
     endedAt: row.ended_at,
+    mediaProvider: cloudMedia.enabled() ? 'livekit' : 'srs',
     recordingEnabled: row.recording_enabled,
     retentionDays: row.retention_days
   };
@@ -42,6 +46,14 @@ async function findEvent(eventId) {
     normalizeEventId(eventId)
   ]);
   return rows[0] || null;
+}
+
+function programSource(event, available) {
+  const live = available.filter((source) => source.live);
+  return live.find((source) => String(source.id) === String(event.program_source_id))
+    || live.find((source) => source.isPrimary)
+    || live[0]
+    || null;
 }
 
 // Called when the host creates the invitation, well before the celebration
@@ -73,7 +85,7 @@ router.post('/', requirePublisher, eventCreateLimiter, asyncHandler(async (req, 
   }
 
   // Recording settings: boolean enabled flag and retention window in days.
-  const recording_ = typeof recordingEnabled === 'boolean' ? recordingEnabled : true;
+  const recording_ = cloudMedia.enabled() ? false : typeof recordingEnabled === 'boolean' ? recordingEnabled : true;
   if (retentionDays !== undefined && retentionDays !== null) {
     if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 365) {
       return res.status(400).json({ error: 'retentionDays must be an integer between 1 and 365' });
@@ -198,10 +210,14 @@ router.get('/:eventId', asyncHandler(async (req, res) => {
   });
 }));
 
-// Public viewer switcher. Guests may see which cameras are currently live and
-// request playback for any of them, but ingest keys and encoder endpoints are
-// never exposed. The join endpoint remains responsible for counting a viewer;
-// switching cameras must not inflate concurrency.
+// Public viewer status. Only the on-air camera's playback URL is disclosed;
+// operators get private preview URLs from the authenticated source list.
+router.post('/:eventId/media-token', joinLeaveLimiter, asyncHandler(async (req, res) => {
+  const event = await findEvent(req.params.eventId);
+  if (!event || event.terminated || event.state === 'ended') return res.status(404).json({ error: 'Event unavailable' });
+  if (!cloudMedia.enabled()) return res.status(409).json({ error: 'Cloud media is not enabled' });
+  res.json(await cloudMedia.token(event.event_id));
+}));
 router.get('/:eventId/views', asyncHandler(async (req, res) => {
   const event = await findEvent(req.params.eventId);
   if (!event || event.terminated) {
@@ -210,9 +226,13 @@ router.get('/:eventId/views', asyncHandler(async (req, res) => {
 
   const rows = await sources.listForEvent(event.event_id);
   const liveSources = await sources.withLiveness(event.event_id, rows);
+  const program = programSource(event, liveSources);
   return res.json({
     eventId: event.event_id,
     state: event.state,
+    mediaProvider: cloudMedia.enabled() ? 'livekit' : 'srs',
+    programSourceId: program?.id || null,
+    selectedSourceId: event.program_source_id || null,
     views: liveSources.map((source) => ({
       id: source.id,
       label: source.label,
@@ -222,6 +242,36 @@ router.get('/:eventId/views', asyncHandler(async (req, res) => {
     }))
   });
 }));
+
+// Host/operator makes the audience cut. Only a currently live source may be
+// selected; viewers follow programSourceId on their next views poll.
+router.put('/:eventId/program', manageStream, asyncHandler(async (req, res) => {
+  const sourceId = Number(req.body?.sourceId);
+  if (!Number.isSafeInteger(sourceId) || sourceId < 1) {
+    return res.status(400).json({ error: 'sourceId must be a positive integer' });
+  }
+  const rows = await sources.listForEvent(req.event.event_id);
+  const live = await sources.withLiveness(req.event.event_id, rows);
+  const selected = live.find((source) => Number(source.id) === sourceId);
+  if (!selected) return res.status(404).json({ error: 'Camera source not found' });
+  if (!selected.live) return res.status(409).json({ error: 'Camera source is not live' });
+  await db.query('UPDATE events SET program_source_id = $2 WHERE event_id = $1', [req.event.event_id, sourceId]);
+  await db.query(
+    'INSERT INTO program_cuts (event_id, source_id, actor) VALUES ($1, $2, $3)',
+    [req.event.event_id, sourceId, req.actor.name]
+  );
+  return res.json({ eventId: req.event.event_id, programSourceId: sourceId, label: selected.label });
+}));
+
+router.get('/:eventId/recordings', manageStream, (req, res) => {
+  res.json({ eventId: req.event.event_id, recordings: recording.list(req.event.event_id) });
+});
+
+router.get('/:eventId/recordings/:name', manageStream, (req, res) => {
+  const target = recording.file(req.event.event_id, req.params.name);
+  if (!target) return res.status(404).json({ error: 'Recording not found' });
+  return res.download(target);
+});
 
 // Ingest credentials never travel on the public event payload. An authorized
 // cameraman needs these to point their encoder at the event, so this is
@@ -294,9 +344,9 @@ router.post('/:eventId/end', manageStream, asyncHandler(async (req, res) => {
       WHERE event_id = $1 RETURNING *`,
     [event.event_id]
   );
-  await redis.markOffline(event.event_id);
+  const ingestDisconnect = await stopEvent(event.event_id);
 
-  return res.json(publicEvent(rows[0]));
+  return res.json({ ...publicEvent(rows[0]), ingestDisconnect });
 }));
 
 // "Join Celebration". Returns freshly signed playback URLs and a viewer handle
@@ -328,11 +378,14 @@ router.post('/:eventId/join', joinLeaveLimiter, asyncHandler(async (req, res) =>
     }
   }
 
+  const liveSources = event.state === 'live'
+    ? await sources.withLiveness(event.event_id, await sources.listForEvent(event.event_id)) : [];
+  const program = programSource(event, liveSources);
   return res.json({
     ...publicEvent(event),
     viewerId,
     // Guests can open the app early; they poll until state flips to live.
-    playback: event.state === 'live' ? playbackUrls(event.event_id) : null,
+    playback: program ? playbackUrls(program.ingestName) : null,
     viewers: await redis.viewerCount(event.event_id)
   });
 }));
@@ -368,18 +421,23 @@ router.get('/:eventId/playback', asyncHandler(async (req, res) => {
     return res.status(409).json({ error: 'Event is not live', state: event.state });
   }
 
+  const liveSources = await sources.withLiveness(event.event_id, await sources.listForEvent(event.event_id));
+  const program = programSource(event, liveSources);
+  if (!program) return res.status(409).json({ error: 'No live camera' });
+
   return res.json({
     eventId: event.event_id,
     state: event.state,
-    playback: playbackUrls(event.event_id),
+    playback: playbackUrls(program.ingestName),
     viewers: await redis.viewerCount(event.event_id)
   });
 }));
 
 // Patch recording settings for an event. Only the host can change these;
 // changes take effect immediately (before the next stream starts).
-router.patch('/:eventId/recording', requireEventPermission(PERMISSIONS.MANAGE_EVENT), asyncHandler(async (req, res) => {
+router.patch('/:eventId/recording', requireEventPermission(PERMISSIONS.MANAGE_ACCESS), asyncHandler(async (req, res) => {
   const { recordingEnabled, retentionDays } = req.body || {};
+  if (cloudMedia.enabled() && recordingEnabled === true) return res.status(409).json({ error: 'Cloud recording is not configured in this test environment' });
 
   // Validate: at least one field must be present.
   const updates = {};
@@ -410,6 +468,10 @@ router.patch('/:eventId/recording', requireEventPermission(PERMISSIONS.MANAGE_EV
 
   if (!rows[0]) {
     return res.status(404).json({ error: 'Event not found' });
+  }
+
+  if (recordingEnabled === false) {
+    for (const source of await sources.listForEvent(req.event.event_id)) recording.stop(source.id);
   }
 
   return res.json(publicEvent(rows[0]));

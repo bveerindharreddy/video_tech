@@ -15,10 +15,6 @@ function jsonLimiter({ windowMs, limit, message, keyGenerator }) {
     standardHeaders: true,
     legacyHeaders: false,
     skip: skipInTest,
-    // server.js sets `trust proxy: true` deliberately (the API sits behind a
-    // reverse proxy/CDN in production) — acknowledge that instead of letting
-    // express-rate-limit refuse to construct the limiter over it.
-    validate: { trustProxy: false },
     ...(keyGenerator ? { keyGenerator } : {}),
     handler: (req, res) => {
       res.status(429).json({ error: message });
