@@ -1,5 +1,7 @@
 For the public multi-phone test deployment, see [Internet deployment](docs/INTERNET_DEPLOYMENT.md). The host can switch the program feed while viewers optionally open a grid of all live cameras. Public hosting requires the supplied Linux HTTPS/TURN stack and external-network acceptance.
 
+> **Agents and new developers: start with [HANDOVER.md](HANDOVER.md)**. It has the current status, the verified test results and the prioritized gaps to production.
+
 # Vivent Self-Hosted Live Streaming Platform
 
 > This repository is the single source of truth for the Vivent web client,
