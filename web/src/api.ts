@@ -1,5 +1,5 @@
 export type Session = { token: string; role: string; label: string; eventId?: string; permissions: string[] };
-export type EventRecord = { mediaProvider?: string; eventId: string; title: string; hostName: string; state: string; viewers?: number; recordingEnabled?: boolean; retentionDays?: number };
+export type EventRecord = { mediaProvider?: string; eventId: string; title: string; hostName: string; state: string; viewers?: number; recordingEnabled?: boolean; retentionDays?: number; replayPublic?: boolean };
 
 export class ViventApi {
   token = localStorage.getItem("vivent:token") || "";

@@ -247,3 +247,22 @@ CREATE TABLE IF NOT EXISTS administrators (
  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ALTER TABLE publishers ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+
+-- Password reset and email verification. Accounts that existed before this
+-- column, and accounts an administrator creates, count as verified.
+ALTER TABLE publishers ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT TRUE;
+-- Host JWTs issued before this moment are rejected (set on password reset).
+ALTER TABLE publishers ADD COLUMN IF NOT EXISTS sessions_valid_after TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS account_tokens (
+  id BIGSERIAL PRIMARY KEY,
+  publisher_id BIGINT NOT NULL REFERENCES publishers(id) ON DELETE CASCADE,
+  purpose TEXT NOT NULL CHECK (purpose IN ('reset', 'verify')),
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  used_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS account_tokens_publisher_idx ON account_tokens (publisher_id, purpose);
+
+-- Guests can watch the recording after the event only if the host shares it.
+ALTER TABLE events ADD COLUMN IF NOT EXISTS replay_public BOOLEAN NOT NULL DEFAULT FALSE;

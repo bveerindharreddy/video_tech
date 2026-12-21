@@ -1,4 +1,5 @@
 const express = require('express');
+const accountTokens = require('../accountTokens');
 const db = require('../db');
 const redis = require('../redis');
 const config = require('../config');
@@ -51,6 +52,16 @@ router.post('/publishers', asyncHandler(async (req, res) => {
   } catch (error) { if (error.code === '23505') return res.status(409).json({ error: 'Email already exists' }); throw error; }
 }));
 router.param('id', (req, res, next, id) => /^\d+$/.test(id) ? next() : res.status(400).json({ error: 'Invalid account ID' }));
+// For hosts who lost their password when the server has no email set up:
+// the administrator passes this one-time link to the host directly.
+router.post('/publishers/:id/reset-link', asyncHandler(async (req, res) => {
+  const { rows } = await db.query('SELECT id FROM publishers WHERE id=$1 AND deleted_at IS NULL AND email IS NOT NULL', [req.params.id]);
+  if (!rows[0]) return res.status(404).json({ error: 'Account not found' });
+  const link = accountTokens.link(req, `reset=${await accountTokens.issue(rows[0].id, 'reset', 24)}`);
+  if (!link) return res.status(409).json({ error: 'Set PUBLIC_WEB_URL so reset links point at your site' });
+  await logAction(req.adminActor, 'issue_reset_link', req.params.id, 'One-time password reset link, valid 24 hours');
+  res.json({ link, expiresInHours: 24 });
+}));
 router.delete('/publishers/:id', asyncHandler(async (req, res) => {
   const { rows } = await db.query("UPDATE publishers SET banned=TRUE, banned_reason='Account deleted', deleted_at=NOW(), password_hash=NULL WHERE id=$1 AND deleted_at IS NULL RETURNING id", [req.params.id]);
   if (!rows[0]) return res.status(404).json({ error: 'Account not found' });
