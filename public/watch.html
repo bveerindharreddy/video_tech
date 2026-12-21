@@ -284,7 +284,10 @@
         });
         const data = await response.json();
 
-        if (!response.ok) { setStatus(data.error || 'Could not join this event.'); return; }
+        if (!response.ok) {
+          if (data.state === 'ended' && await showReplay(id)) return;
+          setStatus(data.error || 'Could not join this event.'); return;
+        }
 
         joined = { eventId: data.eventId, viewerId: data.viewerId };
         el('playerPanel').hidden = false;
@@ -307,6 +310,33 @@
         await loadViews();
 
         startPolling();
+      }
+
+      // After the event: play the recording, if the host has shared it.
+      async function showReplay(eventId) {
+        const response = await fetch(`/api/v1/events/${encodeURIComponent(eventId)}/replay`);
+        if (!response.ok) return false;
+        const data = await response.json();
+        if (!data.feeds.length) return false;
+        el('playerPanel').hidden = false;
+        el('eventTitle').textContent = data.title;
+        el('eventHost').textContent = `Hosted by ${data.hostName}`;
+        el('eventIdLabel').innerHTML = `<code>${escapeHtml(data.eventId)}</code>`;
+        const badge = el('stateBadge');
+        badge.textContent = 'replay'; badge.className = 'badge ended';
+        el('viewerBadge').hidden = true;
+        el('gridBtn').hidden = true;
+        const switcher = el('cameraSwitcher');
+        const play = (index) => {
+          attach(data.feeds[index].playlist);
+          switcher.querySelectorAll('button').forEach((button, i) => button.classList.toggle('active', i === index));
+        };
+        switcher.innerHTML = data.feeds.length > 1 ? data.feeds.map((feed, i) =>
+          `<button class="ghost" data-feed="${i}">${escapeHtml(feed.label)}</button>`).join('') : '';
+        switcher.querySelectorAll('button').forEach((button) => button.addEventListener('click', () => play(Number(button.dataset.feed))));
+        play(0);
+        setStatus('This celebration has ended. You are watching the recording.');
+        return true;
       }
 
       function render(data) {
@@ -342,8 +372,10 @@
             player.pause(); player.removeAttribute('src'); player.load();
             setStatus('This celebration has ended.');
             if (hls) { hls.destroy(); hls = null; }
+            activePlaybackUrl = '';
             clearInterval(poller);
             poller = null;
+            await showReplay(joined.eventId);
           }
         }, 5000);
       }

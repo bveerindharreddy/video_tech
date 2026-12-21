@@ -129,7 +129,7 @@ createdb vivent_test          # Postgres 14+ and Redis 6+ running locally
 npm test
 ```
 
-35 backend, security, and static tests cover the lifecycle against real Postgres and Redis: token
+44 backend, security, and static tests cover the lifecycle against real Postgres and Redis: token
 exchange, invitation creation, ID uniqueness under a concurrent burst, search,
 stream-key rejection, RTMP and SRT publishes, join/leave concurrency, encoder
 dropout and resume, post-event reporting, terminate, and ban.
@@ -152,6 +152,23 @@ requires `HOOK_ALLOWED_CIDRS` for private SRS hook access and secrets of at leas
 32 characters. Set `TRUST_PROXY` to your actual proxy addresses; forwarded IP
 headers are not trusted by default. Gifting and AI memory generation are not
 implemented and are explicitly labelled in the dashboard.
+
+## Accounts, sharing and replay
+
+- **Password reset and email confirmation.** Set `SMTP_URL` (for example
+  `smtps://user:password@smtp.example.com:465`), `MAIL_FROM` and
+  `PUBLIC_WEB_URL`. Hosts then get *Forgot password?* links by email, and
+  self-registered accounts must confirm their address before signing in.
+  Without `SMTP_URL`, nothing is emailed: an administrator issues a one-time
+  reset link (valid 24 hours) from **Reset link** on the Accounts tab in
+  `/admin`. A reset signs the host out of every other session.
+- **Sharing.** Guest RSVP links and the viewer link have WhatsApp, Email and SMS
+  buttons. They open the host's own apps with the message filled in; Vivent
+  does not send these messages itself.
+- **Replay.** Under **Recordings**, the host can tick *Let guests watch the
+  replay after the event ends*. Once the event has ended, the viewer link plays
+  the recording, with a picker for each camera. Replay is off by default and
+  disappears when the recording's retention period expires.
 
 ## Free public test hosting
 

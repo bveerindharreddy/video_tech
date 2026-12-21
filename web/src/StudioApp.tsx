@@ -96,26 +96,56 @@ function Login({ api, onLogin, error: externalError }: { api: ViventApi; onLogin
   React.useEffect(() => { api.request<any>('/config').then(value => setRegistrationEnabled(value.registrationEnabled)).catch(() => {}); }, []);
   const [email, setEmail] = React.useState(''); const [password, setPassword] = React.useState(''); const [name, setName] = React.useState('');
   const [busy, setBusy] = React.useState(false); const [error, setError] = React.useState(''); const [key, setKey] = React.useState(''); const [delegate, setDelegate] = React.useState(false);
+  // Links from account email land here as #reset=… or #verify=…
+  const [link] = React.useState(() => { const match = /^#(reset|verify)=([\w-]+)$/.exec(location.hash); if (match) history.replaceState(null, '', location.pathname + location.search); return match ? { kind: match[1], token: match[2] } : null; });
+  const [forgot, setForgot] = React.useState(false); const [notice, setNotice] = React.useState(''); const [unverified, setUnverified] = React.useState(false);
+  async function begin(result: any) {
+    api.token = result.token; localStorage.setItem('vivent:token', result.token);
+    await onLogin({ token: result.token, role: 'host', label: result.publisher.name, permissions });
+  }
+  async function run(work: () => Promise<void>) {
+    setBusy(true); setError(''); setNotice('');
+    try { await work(); } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); } finally { setBusy(false); }
+  }
+  // A link opened into an already-loaded tab changes only the hash.
+  React.useEffect(() => { const onHash = () => { if (/^#(reset|verify)=/.test(location.hash)) location.reload(); }; addEventListener('hashchange', onHash); return () => removeEventListener('hashchange', onHash); }, []);
+  React.useEffect(() => { if (link?.kind === 'verify') run(async () => begin(await api.request<any>('/auth/email/verify', { method: 'POST', body: JSON.stringify({ token: link.token }) }))); }, []);
+  const post = (path: string, body: any) => api.request<any>(path, { method: 'POST', body: JSON.stringify(body) });
   async function submit(legacy = false) {
-    setBusy(true); setError('');
-    try {
-      let session: Session;
-      if (legacy) session = delegate ? await api.delegate(key) : await api.publisher(key);
-      else {
-        const result = await api.request<any>(register ? '/auth/register' : '/auth/login', { method: 'POST', body: JSON.stringify({ email, password, name }) });
-        api.token = result.token; localStorage.setItem('vivent:token', result.token);
-        session = { token: result.token, role: 'host', label: result.publisher.name, permissions };
+    await run(async () => {
+      if (legacy) return onLogin(delegate ? await api.delegate(key) : await api.publisher(key));
+      if (link?.kind === 'reset') return begin(await post('/auth/password/reset', { token: link.token, password }));
+      if (forgot) {
+        const result = await post('/auth/password/forgot', { email });
+        setNotice(result.emailConfigured ? 'If that email has an account, a reset link is on its way. It expires in 1 hour.' : 'Email is not set up on this server. Ask your administrator for a password reset link.');
+        return;
       }
-      await onLogin(session);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); } finally { setBusy(false); }
+      setUnverified(false);
+      try {
+        const result = await post(register ? '/auth/register' : '/auth/login', { email, password, name });
+        if (result.verificationRequired) { setRegister(false); setUnverified(true); setNotice(`We sent a confirmation link to ${result.email}. Open it to finish setting up your account.`); return; }
+        await begin(result);
+      } catch (cause) { if (String(cause).includes('Confirm your email')) setUnverified(true); throw cause; }
+    });
+  }
+  if (link?.kind === 'reset' || link?.kind === 'verify' || forgot) {
+    const title = link?.kind === 'reset' ? 'Choose a new password' : link?.kind === 'verify' ? 'Confirming your email' : 'Reset your password';
+    return <main className="login-layout"><section className="login-story"><div className="flow-brand"><span>V</span> Vivent</div><p className="eyebrow">YOUR MOMENT. EVERY ANGLE.</p><h1>One event.<br/>Every camera.<br/>Everyone together.</h1></section><section className="login-side"><div className="login-card"><p className="eyebrow">Vivent Studio account</p><h2>{title}</h2>
+      {link?.kind === 'verify' ? <p role="status">{busy ? 'Confirming…' : error ? '' : 'Signing you in…'}</p> : <form onSubmit={e => { e.preventDefault(); submit(); }}>
+        {link?.kind === 'reset' ? <><label className="field">New password<input type="password" required minLength={12} maxLength={128} autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)}/></label><small>Use at least 12 characters. Signing in elsewhere will end.</small></>
+          : <label className="field">Account email<input type="email" required autoComplete="email" value={email} onChange={e => setEmail(e.target.value)}/></label>}
+        <button className="primary" disabled={busy}>{busy ? 'Please wait…' : link?.kind === 'reset' ? 'Save password and sign in' : 'Send reset link'}<ArrowRight size={16}/></button>
+      </form>}
+      {error && <p className="connection-error" role="alert">{error}</p>}{notice && <p role="status" className="connection-ok">{notice}</p>}
+      <button className="text-button" onClick={() => { location.hash = ''; location.reload(); }}>Back to sign in</button></div></section></main>;
   }
   return <main className="login-layout"><section className="login-story"><div className="flow-brand"><span>V</span> Vivent</div><p className="eyebrow">YOUR MOMENT. EVERY ANGLE.</p><h1>One event.<br/>Every camera.<br/>Everyone together.</h1><p>Bring phones, laptops, and professional cameras into one live control room.</p><div className="login-route"><span>Host creates event</span><span>Devices join by link</span><span>Guests watch together</span></div></section><section className="login-side"><div className="login-card"><p className="eyebrow">Welcome to Vivent Studio</p><h2>{register ? 'Create your account' : 'Sign in to your studio'}</h2><p>{register ? 'Your account owns your events and their camera invitations.' : 'Manage events, connect your devices, and go live.'}</p><form onSubmit={e => { e.preventDefault(); submit(); }}>
     {register && <label className="field">Your name<input required autoComplete="name" value={name} onChange={e => setName(e.target.value)}/></label>}
     <label className="field">Email<input type="email" required autoComplete="email" value={email} onChange={e => setEmail(e.target.value)}/></label>
     <label className="field">Password<input type="password" required minLength={register ? 12 : undefined} maxLength={128} autoComplete={register ? 'new-password' : 'current-password'} value={password} onChange={e => setPassword(e.target.value)}/></label>
-    {register && <small>Use at least 12 characters.</small>}{(error || externalError) && <p className="connection-error" role="alert">{error || externalError}</p>}
+    {register && <small>Use at least 12 characters.</small>}{(error || externalError) && <p className="connection-error" role="alert">{error || externalError}</p>}{notice && <p role="status" className="connection-ok">{notice}</p>}
     <button className="primary" disabled={busy}>{busy ? 'Please wait…' : register ? 'Create account' : 'Sign in'}<ArrowRight size={16}/></button>
-  </form>{registrationEnabled && <button className="text-button" onClick={() => { setRegister(!register); setError(''); }}>{register ? 'Already have an account? Sign in' : 'New here? Create an account'}</button>}{!registrationEnabled && <p>Contact your administrator to create an account.</p>}<a href="/admin">Administrator sign in</a><details className="legacy-login"><summary>Team access or existing API key</summary><label className="field">Access type<select aria-label="Access type" value={delegate ? 'delegate' : 'publisher'} onChange={e => setDelegate(e.target.value === 'delegate')}><option value="publisher">Publisher API key</option><option value="delegate">Team access token</option></select></label><label className="field">Access credential<input type="password" value={key} onChange={e => setKey(e.target.value)}/></label><button disabled={busy || !key} onClick={() => submit(true)}>Connect team account</button></details><p className="login-camera-note">Connecting a camera? Open the camera invitation from your host. No host account is needed.</p></div></section></main>;
+  </form>{!register && <button className="text-button" onClick={() => { setForgot(true); setError(''); setNotice(''); }}>Forgot password?</button>}{unverified && <button className="text-button" disabled={busy || !email} onClick={() => run(async () => { await post('/auth/email/resend', { email }); setNotice(`If ${email} still needs confirming, a new link is on its way.`); })}>Resend confirmation email</button>}{registrationEnabled && <button className="text-button" onClick={() => { setRegister(!register); setError(''); }}>{register ? 'Already have an account? Sign in' : 'New here? Create an account'}</button>}{!registrationEnabled && <p>Contact your administrator to create an account.</p>}<a href="/admin">Administrator sign in</a><details className="legacy-login"><summary>Team access or existing API key</summary><label className="field">Access type<select aria-label="Access type" value={delegate ? 'delegate' : 'publisher'} onChange={e => setDelegate(e.target.value === 'delegate')}><option value="publisher">Publisher API key</option><option value="delegate">Team access token</option></select></label><label className="field">Access credential<input type="password" value={key} onChange={e => setKey(e.target.value)}/></label><button disabled={busy || !key} onClick={() => submit(true)}>Connect team account</button></details><p className="login-camera-note">Connecting a camera? Open the camera invitation from your host. No host account is needed.</p></div></section></main>;
 }
 function CreateEvent({ busy, onCreate, onCancel }: { busy: boolean; onCreate: (values: any) => void; onCancel: () => void }) {
   const [title, setTitle] = React.useState(''); const [hostName, setHostName] = React.useState(''); const [description, setDescription] = React.useState(''); const [scheduled, setScheduled] = React.useState(''); const [record, setRecord] = React.useState(true);

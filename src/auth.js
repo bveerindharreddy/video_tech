@@ -23,6 +23,10 @@ function signPublisherToken(publisher) {
   );
 }
 
+// A password reset ends every host session issued before it.
+const sessionEnded = (publisher, claims) => Boolean(publisher.sessions_valid_after)
+  && claims.iat < Math.floor(publisher.sessions_valid_after.getTime() / 1000);
+
 function bearerToken(req) {
   const header = req.get('authorization') || '';
   return header.startsWith('Bearer ') ? header.slice(7).trim() : null;
@@ -58,13 +62,16 @@ async function requirePublisher(req, res, next) {
   // Re-read the row on every request so a ban takes effect immediately rather
   // than when the current JWT happens to expire.
   const { rows } = await db.query(
-    'SELECT id, name, banned, banned_reason FROM publishers WHERE id = $1',
+    'SELECT id, name, banned, banned_reason, sessions_valid_after FROM publishers WHERE id = $1',
     [claims.sub]
   );
   const publisher = rows[0];
 
   if (!publisher) {
     return res.status(401).json({ error: 'Publisher no longer exists' });
+  }
+  if (sessionEnded(publisher, claims)) {
+    return res.status(401).json({ error: 'Session ended. Sign in again.' });
   }
   if (publisher.banned) {
     return res.status(403).json({ error: 'Publisher is banned', reason: publisher.banned_reason });
@@ -87,10 +94,10 @@ async function optionalPublisher(req, res, next) {
     if (claims.role !== 'publisher') return next();
 
     const { rows } = await db.query(
-      'SELECT id, name, banned, banned_reason FROM publishers WHERE id = $1',
+      'SELECT id, name, banned, banned_reason, sessions_valid_after FROM publishers WHERE id = $1',
       [claims.sub]
     );
-    if (rows[0] && !rows[0].banned) {
+    if (rows[0] && !rows[0].banned && !sessionEnded(rows[0], claims)) {
       req.publisher = rows[0];
     }
   } catch (error) {
@@ -158,12 +165,15 @@ function requireEventPermission(permission) {
 
     if (claims.role === 'publisher') {
       const { rows } = await db.query(
-        'SELECT id, name, banned, banned_reason FROM publishers WHERE id = $1',
+        'SELECT id, name, banned, banned_reason, sessions_valid_after FROM publishers WHERE id = $1',
         [claims.sub]
       );
       const publisher = rows[0];
       if (!publisher) {
         return res.status(401).json({ error: 'Publisher no longer exists' });
+      }
+      if (sessionEnded(publisher, claims)) {
+        return res.status(401).json({ error: 'Session ended. Sign in again.' });
       }
       if (publisher.banned) {
         return res.status(403).json({ error: 'Publisher is banned', reason: publisher.banned_reason });

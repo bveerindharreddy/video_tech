@@ -13,11 +13,16 @@ function start({ eventId, sourceId, ingestName }) {
   const directory = path.join(root, eventId);
   fs.mkdirSync(directory, { recursive: true });
   const output = path.join(directory, `${ingestName}-%Y%m%dT%H%M%S.ts`);
+  // ffmpeg logs each finished segment's exact start/end here; the replay
+  // playlist uses it for accurate durations.
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
+  const segmentLog = path.join(directory, `${ingestName}-${stamp}.csv`);
   const input = `${process.env.RECORDING_ORIGIN || 'rtmp://srs:1935/live'}/${ingestName}`;
   const child = spawn('ffmpeg', [
     '-hide_banner', '-loglevel', 'warning',
     '-rw_timeout', '15000000', '-i', input, '-map', '0', '-c:v', 'copy', '-c:a', 'aac',
     '-f', 'segment', '-segment_format', 'mpegts', '-segment_time', '10', '-reset_timestamps', '1',
+    '-segment_list', segmentLog, '-segment_list_type', 'csv',
     '-strftime', '1', output
   ], { stdio: ['pipe', 'ignore', 'pipe'] });
   active.set(sourceId, child);
@@ -54,9 +59,36 @@ function file(eventId, name) {
   return fs.existsSync(target) ? target : null;
 }
 
+// One camera's recording in order, with each segment's duration in seconds.
+// Durations come from ffmpeg's segment logs; recordings made before those
+// logs existed fall back to the gap between segment start times.
+function segments(eventId, ingestName) {
+  if (!/^[A-Z0-9-]+$/.test(eventId) || !/^[A-Z0-9-]+$/.test(ingestName)) return [];
+  const directory = path.join(root, eventId);
+  if (!fs.existsSync(directory)) return [];
+  const names = fs.readdirSync(directory);
+  const durations = new Map();
+  for (const log of names.filter(name => name.startsWith(`${ingestName}-`) && name.endsWith('.csv'))) {
+    for (const line of fs.readFileSync(path.join(directory, log), 'utf8').split('\n')) {
+      const [file, start, end] = line.split(',');
+      if (file && Number(end) > Number(start)) durations.set(path.basename(file), Number(end) - Number(start));
+    }
+  }
+  const pattern = new RegExp(`^${ingestName}-(\\d{8}T\\d{6})\\.ts$`);
+  const files = names.filter(name => pattern.test(name)).sort();
+  const startOf = name => {
+    const [, d, t] = /(\d{8})T(\d{6})/.exec(name);
+    return Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6), +t.slice(0, 2), +t.slice(2, 4), +t.slice(4)) / 1000;
+  };
+  return files.map((name, i) => {
+    const gap = i + 1 < files.length ? startOf(files[i + 1]) - startOf(name) : 10;
+    return { name, duration: durations.get(name) ?? (gap >= 1 && gap <= 30 ? gap : 10) };
+  });
+}
+
 function removeExpired(eventId) {
   if (!/^[A-Z0-9-]+$/.test(eventId)) return;
   fs.rmSync(path.join(root, eventId), { recursive: true, force: true });
 }
 
-module.exports = { start, stop, list, file, removeExpired };
+module.exports = { start, stop, list, file, segments, removeExpired };

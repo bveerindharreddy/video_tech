@@ -59,6 +59,12 @@ test('two real WebRTC publishers reach SRS, HLS viewers follow program cuts, rec
     await page.getByRole('button', { name: 'Hide camera grid', exact: true }).click();
     await expect(page.locator('#cameraGrid video')).toHaveCount(0);
     await expect.poll(async () => String((await (await request.get(`${path}/views`)).json()).programSourceId), { timeout: 15000 }).not.toBe(String(other.id));
+    // Post-event replay: shared by the host, played from the recorded segments.
+    expect((await request.patch(`${path}/recording`, { headers, data: { replayPublic: true } })).status()).toBe(200);
+    expect((await request.post(`${path}/end`, { headers })).status()).toBe(200);
+    await expect(page.locator('#stateBadge')).toHaveText('replay', { timeout: 15000 });
+    await expect.poll(() => page.locator('#player').evaluate((video: HTMLVideoElement) => video.currentTime), { timeout: 30000 }).toBeGreaterThan(1);
+    await page.screenshot({ path: 'test-results/replay-viewer.png', fullPage: true });
   } finally {
     await request.post(`${path}/end`, { headers });
     for (const context of contexts) await context.close();

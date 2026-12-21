@@ -32,6 +32,7 @@
     "express-rate-limit": "^8.6.2",
     "jsonwebtoken": "^9.0.2",
     "livekit-server-sdk": "^2.19.1",
+    "nodemailer": "^10.6.8",
     "pg": "^8.13.1",
     "proxy-addr": "^2.0.8",
     "redis": "^4.7.0",

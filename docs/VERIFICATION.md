@@ -70,3 +70,11 @@ Implemented per-device TURN REST credentials (24-hour expiry), fresh ICE credent
 The standalone Linux internet compose configuration validates, Caddy validates the HTTPS proxy configuration, and deployment secret generation/permissions/overwrite protection pass. The Android app builds successfully with fresh ICE settings. Actual public deployment, DNS/certificate issuance, external TURN TLS and physical cellular testing remain pending the user's server access and domain.
 
 Final confirmation: the restored Wi-Fi stack passes the two-camera media/grid acceptance and live SDK test without TURN. The temporary relay container was removed, and temporary verification account access was revoked. The deployment archive is available at `dist/vivent-internet.tar.gz` with a SHA-256 checksum.
+
+## Launch-ready additions — 21 December 2026
+
+Added password reset by email (or an administrator-issued link), email confirmation for self-registered accounts when SMTP is configured, WhatsApp/Email/SMS share buttons for RSVP and viewer links, and a host-controlled post-event replay built from the recorded segments.
+
+Passed: 44 backend tests (4 new: reset flow and session cutoff, email confirmation, admin reset link, replay access and playlist); three browser workflows (new: forgot/reset screens, share links, replay toggle); the real two-camera media acceptance, now extended to end the event and play the replay in a separate viewer. `npm audit --omit=dev` reports zero vulnerabilities after upgrading body-parser and ip-address and using nodemailer 10.
+
+Not covered: delivery through a real SMTP server, the Flutter app (it has no forgot-password screen; hosts use the web studio), and replay of recordings made before segment-duration logging (they use estimated durations).

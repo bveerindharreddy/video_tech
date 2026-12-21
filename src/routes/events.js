@@ -1,3 +1,4 @@
+const path = require('node:path');
 const express = require('express');
 const db = require('../db');
 const redis = require('../redis');
@@ -37,7 +38,8 @@ function publicEvent(row) {
     endedAt: row.ended_at,
     mediaProvider: cloudMedia.enabled() ? 'livekit' : 'srs',
     recordingEnabled: row.recording_enabled,
-    retentionDays: row.retention_days
+    retentionDays: row.retention_days,
+    replayPublic: row.replay_public
   };
 }
 
@@ -436,7 +438,7 @@ router.get('/:eventId/playback', asyncHandler(async (req, res) => {
 // Patch recording settings for an event. Only the host can change these;
 // changes take effect immediately (before the next stream starts).
 router.patch('/:eventId/recording', requireEventPermission(PERMISSIONS.MANAGE_ACCESS), asyncHandler(async (req, res) => {
-  const { recordingEnabled, retentionDays } = req.body || {};
+  const { recordingEnabled, retentionDays, replayPublic } = req.body || {};
   if (cloudMedia.enabled() && recordingEnabled === true) return res.status(409).json({ error: 'Cloud recording is not configured in this test environment' });
 
   // Validate: at least one field must be present.
@@ -452,6 +454,13 @@ router.patch('/:eventId/recording', requireEventPermission(PERMISSIONS.MANAGE_AC
       return res.status(400).json({ error: 'retentionDays must be an integer between 1 and 365' });
     }
     updates.retention_days = retentionDays;
+  }
+
+  if (replayPublic !== undefined) {
+    if (typeof replayPublic !== 'boolean') {
+      return res.status(400).json({ error: 'replayPublic must be a boolean' });
+    }
+    updates.replay_public = replayPublic;
   }
 
   if (Object.keys(updates).length === 0) {
@@ -475,6 +484,56 @@ router.patch('/:eventId/recording', requireEventPermission(PERMISSIONS.MANAGE_AC
   }
 
   return res.json(publicEvent(rows[0]));
+}));
+
+// Post-event replay for guests. Recordings stay private unless the host
+// shares the replay, and it is only offered once the event has ended.
+async function replayEvent(req, res) {
+  const event = await findEvent(req.params.eventId);
+  if (!event || event.terminated || event.state !== 'ended' || !event.replay_public) {
+    res.status(404).json({ error: 'No replay is available for this event' });
+    return null;
+  }
+  return event;
+}
+
+router.get('/:eventId/replay', searchLimiter, asyncHandler(async (req, res) => {
+  const event = await replayEvent(req, res);
+  if (!event) return;
+  const feeds = (await sources.listForEvent(event.event_id))
+    .filter((source) => recording.segments(event.event_id, source.ingest_name).length)
+    .map((source) => ({
+      label: source.label,
+      playlist: `/api/v1/events/${event.event_id}/replay/${source.ingest_name}/index.m3u8`
+    }));
+  res.json({ ...publicEvent(event), feeds });
+}));
+
+router.get('/:eventId/replay/:ingestName/index.m3u8', asyncHandler(async (req, res) => {
+  const event = await replayEvent(req, res);
+  if (!event) return;
+  const segments = recording.segments(event.event_id, req.params.ingestName);
+  if (!segments.length) return res.status(404).json({ error: 'No recording for this camera' });
+  // Every segment restarts its timestamps at zero, so each one after the
+  // first is marked as a discontinuity.
+  const lines = ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-PLAYLIST-TYPE:VOD', '#EXT-X-MEDIA-SEQUENCE:0',
+    `#EXT-X-TARGETDURATION:${Math.ceil(Math.max(...segments.map((segment) => segment.duration)))}`];
+  segments.forEach((segment, i) => {
+    if (i) lines.push('#EXT-X-DISCONTINUITY');
+    lines.push(`#EXTINF:${segment.duration.toFixed(3)},`, segment.name);
+  });
+  lines.push('#EXT-X-ENDLIST', '');
+  res.type('application/vnd.apple.mpegurl').send(lines.join('\n'));
+}));
+
+router.get('/:eventId/replay/:ingestName/:segment', asyncHandler(async (req, res) => {
+  const event = await replayEvent(req, res);
+  if (!event) return;
+  const { ingestName, segment } = req.params;
+  const target = segment.startsWith(`${ingestName}-`) && recording.segments(event.event_id, ingestName).some((s) => s.name === segment)
+    ? recording.file(event.event_id, segment) : null;
+  if (!target) return res.status(404).json({ error: 'Recording not found' });
+  res.type('video/mp2t').sendFile(path.resolve(target));
 }));
 
 module.exports = router;
